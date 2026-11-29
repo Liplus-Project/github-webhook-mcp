@@ -236,12 +236,12 @@ Existing global token/client files still lack issuer metadata; this does not pro
 - **Browser lands on "Authorization failed" (Worker 502).** The Worker rejected the GitHub code exchange. On self-hosts this usually means the GitHub App's **Callback URL** does not include `https://<your-worker>/oauth/callback`, or `GITHUB_CLIENT_SECRET` is missing / wrong.
 - **`Failed to reach worker`.** Check that `WEBHOOK_WORKER_URL` is correct and reachable from your machine.
 - **Every tool call returns a protocol error, but channel notifications still arrive.** The running proxy predates the 2026-07-28 revision the Worker now serves. Restart the MCP client so `npx` fetches the current version; if your config pins an older version, move the pin forward first. See the breaking-change note at the top of this page.
-- **`Authentication failed after retry`.** Cached tokens were rejected and re-authentication did not succeed. Remove `~/.github-webhook-mcp/oauth-tokens.json` and retry.
+- **`Authentication failed after retry`.** In the legacy proxy this means an `/mcp` request still returned `401` after a retry. It does not by itself establish that refresh or re-authentication failed. This message is not emitted by the current proxy's handwritten request path. Check the configured package version or pin and restart the MCP client to pick up the intended proxy version (see the version guidance above). For diagnosis, check the MCP process stderr and Worker logs around the failure; record the proxy version, timestamps, HTTP status, and error type. Do not record or share tokens, authorization headers, client secrets, authorization URLs, codes, or OAuth state. The cause of the historical incident in [#242](https://github.com/Liplus-Project/github-webhook-mcp/issues/242) remains unconfirmed.
 - **Upgrading from v0.10.x / v0.11.0.** Existing tokens files are ignored (flow marker mismatch) and a fresh web-flow authorize URL is emitted on the next tool call. No manual cleanup is required.
 - **No events arriving.** Confirm that the GitHub App is installed on the target account/organization and that webhook deliveries are succeeding on the GitHub App's *Advanced* → *Recent Deliveries* page. The Worker only sees events for installations linked to your authenticated account.
 - **`429` from the Worker.** The per-tenant event quota (default 10,000) has been exceeded. Process the backlog with `mark_processed` to free space.
 - **Real-time notifications not showing in Claude Code.** Make sure `WEBHOOK_CHANNEL` is not set to `0` and that Claude Code was launched with `--dangerously-load-development-channels server:github-webhook-mcp`.
-- **Stale credentials.** Remove `~/.github-webhook-mcp/oauth-tokens.json` (and optionally `oauth-client.json`) and retry.
+- **Suspected stale credentials.** Check the error and logs first; a `401` alone does not establish that cached credentials must be deleted. Keep credential files private.
 
 ## Links
 
