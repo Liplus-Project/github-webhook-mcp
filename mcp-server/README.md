@@ -6,12 +6,12 @@ This package is the **client-side proxy only**. Webhook ingestion, tenant routin
 
 ## Breaking change: MCP protocol revision 2026-07-28
 
-From this release the Worker serves **MCP protocol revision 2026-07-28 only**, with no compatibility lane for the previous revision.
+From v0.12.0 the Worker serves **MCP protocol revision 2026-07-28 only**, with no compatibility lane for the previous revision.
 
-- **Proxy versions older than this release stop working.** They open a session with `initialize`, which the Worker no longer answers. The failure is quiet: the proxy does not crash, it returns the protocol error as tool output text.
+- **Proxy versions older than v0.12.0 stop working.** They open a session with `initialize`, which the Worker no longer answers. The failure is quiet: the proxy does not crash, it returns the protocol error as tool output text.
 - **Real-time channel notifications keep arriving, which hides the breakage.** The `/events` WebSocket stream is not MCP and is unaffected, so a stale proxy still pushes event summaries while every tool call — including `mark_processed` — fails. The pending queue stops being cleared even though notifications look healthy.
 - **Restart the MCP client to pick up the new proxy.** `npx` resolves `@latest` at process start, so an already-running Claude Desktop, Claude Code, or Codex keeps the copy it launched with however new the published version is. Quit it fully and reopen.
-- **Pinning the proxy version leaves you stuck.** If your MCP client config pins a version older than this release, restarting does not help; remove the pin (or move it forward) first.
+- **Pinning the proxy version leaves you stuck.** If your MCP client config pins a version older than v0.12.0, restarting does not help; remove the pin (or move it forward) first.
 
 The proxy's two protocol faces are independent: it still speaks the 2025-era MCP revision to your client over stdio. Only the face toward the Worker moved.
 
@@ -25,7 +25,7 @@ The proxy's two protocol faces are independent: it still speaks the 2025-era MCP
 
 ## Requirements
 
-- Node.js >= 18
+- Node.js >= 20
 - A reachable github-webhook-mcp Worker (the public preview default is `https://github-webhook.smgjp.com`; you can also point at your own deployment)
 - A web browser (used once to sign in on GitHub via the authorize URL the proxy prints — can be on a different machine from where the MCP client runs)
 - A GitHub App installed on the accounts/organizations whose events you want to receive (the Worker resolves your accessible installations automatically after OAuth)
@@ -239,7 +239,7 @@ Existing global token/client files still lack issuer metadata; this does not pro
 - **`Authentication failed after retry`.** In the legacy proxy this means an `/mcp` request still returned `401` after a retry. It does not by itself establish that refresh or re-authentication failed. This message is not emitted by the current proxy's handwritten request path. Check the configured package version or pin and restart the MCP client to pick up the intended proxy version (see the version guidance above). For diagnosis, check the MCP process stderr and Worker logs around the failure; record the proxy version, timestamps, HTTP status, and error type. Do not record or share tokens, authorization headers, client secrets, authorization URLs, codes, or OAuth state. The cause of the historical incident in [#242](https://github.com/Liplus-Project/github-webhook-mcp/issues/242) remains unconfirmed.
 - **Upgrading from v0.10.x / v0.11.0.** Existing tokens files are ignored (flow marker mismatch) and a fresh web-flow authorize URL is emitted on the next tool call. No manual cleanup is required.
 - **No events arriving.** Confirm that the GitHub App is installed on the target account/organization and that webhook deliveries are succeeding on the GitHub App's *Advanced* → *Recent Deliveries* page. The Worker only sees events for installations linked to your authenticated account.
-- **`429` from the Worker.** The per-tenant event quota (default 10,000) has been exceeded. Process the backlog with `mark_processed` to free space.
+- **`429` from the Worker.** On webhook deliveries with the body `tenant quota exceeded`, the tenant has received more events than its limit (default 10,000) in the current one-hour window. Wait for the window to elapse; `mark_processed` does not lower the count. Other `429` responses are rate limits; retry after `Retry-After`.
 - **Real-time notifications not showing in Claude Code.** Make sure `WEBHOOK_CHANNEL` is not set to `0` and that Claude Code was launched with `--dangerously-load-development-channels server:github-webhook-mcp`.
 - **Suspected stale credentials.** Check the error and logs first; a `401` alone does not establish that cached credentials must be deleted. Keep credential files private.
 

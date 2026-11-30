@@ -339,7 +339,7 @@ OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）�
 | @modelcontextprotocol/client | MCP SDK v2 クライアント（Worker に対するクライアント面。版 2026-07-28 に pin） |
 | eventsource | SSE クライアント |
 
-Node.js >= 18.0.0 が必要。
+Node.js >= 20.0.0 が必要。
 
 ## ファイル構成
 

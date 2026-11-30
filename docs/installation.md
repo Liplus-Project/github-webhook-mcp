@@ -15,7 +15,7 @@ You can try it right away with the preview instance:
 
 ## MCP Client Setup
 
-> **Prerequisite:** Node.js 18+ is required (used to run the local MCP bridge).
+> **Prerequisite:** Node.js 20+ is required (used to run the local MCP bridge).
 
 ### First-time authentication (web OAuth)
 
@@ -302,7 +302,7 @@ After deploying, you can check that it works:
 | Symptom | Cause and fix |
 |------|-----------|
 | Webhook returns 403 | `GITHUB_WEBHOOK_SECRET` does not match the GitHub App setting. Check both values |
-| Webhook returns 429 | Tenant quota (default 10,000 events) exceeded. Process old events with `mark_processed` |
+| Webhook returns 429 | If the body is `tenant quota exceeded`, the tenant has received more events than its limit (default 10,000) in the current one-hour window. Wait for the window to elapse; `mark_processed` does not lower the count. Otherwise it is the per-IP rate limit; retry after `Retry-After` |
 | `/oauth/callback` shows "Authorization failed" | `https://<your-worker>/oauth/callback` is not registered as the GitHub App Callback URL, or `GITHUB_CLIENT_SECRET` is unset / mismatched. Check steps 4 and 5 |
 | The GitHub login page does not appear in the browser | Check that the Worker's `/oauth/authorize` is reachable (opening `https://<your-worker>/oauth/authorize?client_id=...&state=...` directly should 302-redirect to `github.com/login/oauth/authorize`) |
 | The authorize URL does not appear in the Claude Code log | Check the stderr output. The `[github-webhook-mcp] OAuth authorization required.` section should contain `Opening: https://<worker>/oauth/authorize?...` |
