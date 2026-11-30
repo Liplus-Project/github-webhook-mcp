@@ -22,20 +22,20 @@ GitHub ──POST──▶ Cloudflare Worker ──▶ Durable Object (SQLite)
 
 ## Breaking change: MCP protocol revision 2026-07-28
 
-From this release the Worker serves **MCP protocol revision 2026-07-28 only**. It keeps no compatibility lane for the previous revision.
+From v0.12.0 the Worker serves **MCP protocol revision 2026-07-28 only**. It keeps no compatibility lane for the previous revision.
 
-- **Bridge versions older than this release stop working.** They open a session with `initialize`, which the Worker no longer answers. The failure is quiet: the bridge does not crash, it returns the protocol error as tool output text.
+- **Bridge versions older than v0.12.0 stop working.** They open a session with `initialize`, which the Worker no longer answers. The failure is quiet: the bridge does not crash, it returns the protocol error as tool output text.
 - **Real-time channel notifications keep arriving, which hides the breakage.** The `/events` stream is not MCP and is unaffected, so a stale bridge still pushes event summaries while every tool call — including `mark_processed` — fails. The pending queue stops being cleared even though notifications look healthy.
 - **Restart the MCP client to pick up the new bridge.** The bridge is launched with `npx`, and `@latest` is resolved at process start — an already-running Claude Desktop, Claude Code, or Codex keeps the copy it started with, however new the published version is. Quit it fully and reopen.
-- **Pinning the bridge version leaves you stuck.** If your MCP client config pins a version older than this release, restarting does not help; remove the pin (or move it forward) first.
+- **Pinning the bridge version leaves you stuck.** If your MCP client config pins a version older than v0.12.0, restarting does not help; remove the pin (or move it forward) first.
 
-The Worker and the bridge ship together, so a bridge from this release or later needs no configuration change.
+The Worker and the bridge ship together, so a bridge from v0.12.0 or later needs no configuration change.
 
 ## Prerequisites
 
 | Component | Required |
 |-----------|----------|
-| **Node.js 18+** | MCP server |
+| **Node.js 20+** | MCP server |
 | **Cloudflare account** | Worker deployment (self-hosting) |
 
 ## Getting Started
@@ -176,7 +176,7 @@ for tenants that never call `mark_processed`:
   value to `0` purges that class immediately on sweep.
 - Known limitation: the windows bound event *age*, not *volume*. A high-rate,
   never-consumed tenant can still reach Cloudflare's 1 GB-per-DO ceiling before
-  the 90-day window applies. A volume-based hard cap is tracked separately.
+  the 90-day window applies.
 
 ## Monorepo Structure
 

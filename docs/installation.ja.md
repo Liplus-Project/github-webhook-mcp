@@ -15,7 +15,7 @@
 
 ## MCP クライアント設定
 
-> **前提:** Node.js 18+ が必要です（ローカル MCP ブリッジの実行に使用）。
+> **前提:** Node.js 20+ が必要です（ローカル MCP ブリッジの実行に使用）。
 
 ### 初回認証（Web OAuth）
 
@@ -302,7 +302,7 @@ claude --dangerously-load-development-channels server:github-webhook-mcp
 | 症状 | 原因と対処 |
 |------|-----------|
 | Webhook が 403 を返す | `GITHUB_WEBHOOK_SECRET` が GitHub App の設定と一致していない。両方の値を確認 |
-| Webhook が 429 を返す | テナントクォータ（デフォルト 10,000 イベント）を超過。古いイベントを `mark_processed` で処理 |
+| Webhook が 429 を返す | 本文が `tenant quota exceeded` なら、1 時間の枠で受信したイベント数がテナントの上限（デフォルト 10,000 件）を超過。枠が変わるまで待つ（`mark_processed` で処理しても件数は減らない）。それ以外は IP 単位のレート制限で、`Retry-After` の時間を待って再試行 |
 | `/oauth/callback` で「Authorization failed」が出る | GitHub App の Callback URL に `https://<your-worker>/oauth/callback` が登録されていない、または `GITHUB_CLIENT_SECRET` が未設定 / 不一致。ステップ 4 と 5 を確認 |
 | ブラウザで GitHub のログイン画面が表示されない | Worker の `/oauth/authorize` にアクセスできているか確認（`https://<your-worker>/oauth/authorize?client_id=...&state=...` を直接開くと 302 redirect で `github.com/login/oauth/authorize` に飛ぶはず） |
 | Claude Code のログに authorize URL が表示されない | stderr の出力を確認。`[github-webhook-mcp] OAuth authorization required.` のセクションに `Opening: https://<worker>/oauth/authorize?...` が出力されているはず |
