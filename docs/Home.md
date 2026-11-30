@@ -22,28 +22,23 @@ GitHub --POST--> Cloudflare Worker --> Durable Object (SQLite)
 
 ## はじめに
 
-### 1. GitHub App のインストール
+### 1. 自分の GitHub App と Worker の用意
 
-**GitHub Webhook MCP** アプリを GitHub Organization またはアカウントにインストール:
+github-webhook-mcp はセルフホストで使います。運営者の GitHub App は非公開で、運営者の Worker も外部には開いていません。[[セルフホスティングガイド|installation.ja#セルフホスティングガイド]] に従って、自分の GitHub App と Worker を作成してください。
 
-1. [GitHub App インストールページ](https://github.com/apps/liplus-webhook-mcp) にアクセス
-2. インストール先の Organization またはアカウントを選択
-3. アクセスを許可するリポジトリを選択（または全リポジトリ）
-4. 要求されたパーミッションを承認
-
-> **注意:** アップデート後にアプリが新しいパーミッションを要求した場合、GitHub 通知またはアプリのインストール設定で承認する必要があります。パーミッションが承認されるまで Webhook は配信されません。
+> **注意:** インストール後に自分の GitHub App にパーミッションを追加した場合、GitHub 通知またはアプリのインストール設定で承認する必要があります。パーミッションが承認されるまで Webhook は配信されません。
 
 > **重要:** 同じエンドポイントに別途リポジトリ Webhook を作成しないでください。GitHub App がすべての Webhook 配信を処理します。
 
 ### 2. MCP クライアントの設定
 
-[[インストールガイド|installation.ja]] に進んで、AI アシスタントを Webhook サービスに接続してください。
+[[インストールガイド|installation.ja]] に進んで、AI アシスタントを自分の Worker に接続してください。組み込みの既定値は運営者のインスタンスなので、`WEBHOOK_WORKER_URL` に自分の Worker の URL を設定してください。
 
 ## インストール
 
 [[インストールガイド|installation.ja]] で完全なセットアップガイドを参照:
 
-- **クイックスタート** — プレビューインスタンスを使用
+- **クイックスタート** — セットアップの順序
 - **MCP クライアント設定** — Claude Desktop、Claude Code CLI、Codex 向け
 - **セルフホスティングガイド** — Cloudflare Workers デプロイ
 

@@ -21,7 +21,7 @@
       "environmentVariables": [
         {
           "name": "WEBHOOK_WORKER_URL",
-          "description": "URL of your deployed Cloudflare Worker endpoint (default: https://github-webhook.smgjp.com)",
+          "description": "URL of your own deployed Cloudflare Worker endpoint. Set this: the default (https://github-webhook.smgjp.com) is the operator's instance and is not open to external users.",
           "isRequired": false
         },
         {
