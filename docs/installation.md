@@ -4,14 +4,11 @@ Language: English | [Japanese](installation.ja.md)
 
 ## Quick Start
 
-You can try it right away with the preview instance:
-
-1. Install the [GitHub Webhook MCP](https://github.com/apps/liplus-webhook-mcp) app on your GitHub account or organization
-2. Configure your MCP client (see [MCP Client Setup](#mcp-client-setup) below):
-   - Worker URL: `https://github-webhook.smgjp.com`
+1. Create your own GitHub App and Worker by following the [Self-Hosting Guide](#self-hosting-guide)
+2. Configure your MCP client with your Worker URL (see [MCP Client Setup](#mcp-client-setup) below)
 3. Start receiving webhook notifications
 
-> **Note:** The preview instance at `github-webhook.smgjp.com` is provided for evaluation. It has no SLA and may change or stop without notice. For production use, see the [Self-Hosting Guide](#self-hosting-guide).
+> **Note:** You must set `WEBHOOK_WORKER_URL` to your own Worker URL. The bridge's built-in default, `https://github-webhook.smgjp.com`, is the operator's instance and is not open to external users; the operator's GitHub App is private and cannot be installed by them.
 
 ## MCP Client Setup
 
@@ -31,7 +28,7 @@ In the Claude Code / Claude Desktop chat, you will see a response roughly like t
 ```
 OAuth authorization required.
 
-Open this URL in your browser: https://github-webhook.smgjp.com/oauth/authorize?client_id=abc&state=xyz
+Open this URL in your browser: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
 
 This link is valid for about 10 minutes.
 A browser window should have opened automatically. Sign in on GitHub, then retry the same tool call — subsequent calls will succeed once authorization completes.
@@ -43,7 +40,7 @@ In parallel, the same information is written to the stderr log (a fallback if yo
 
 ```
 [github-webhook-mcp] OAuth authorization required.
-[github-webhook-mcp] Opening: https://github-webhook.smgjp.com/oauth/authorize?client_id=abc&state=xyz
+[github-webhook-mcp] Opening: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
 [github-webhook-mcp] Approve in the browser window; the tab can be closed when done.
 [github-webhook-mcp] Waiting for approval (state expires in 600s)...
 ```
@@ -159,7 +156,7 @@ cd worker
 npx wrangler kv namespace create OAUTH_KV
 ```
 
-Either way, set the resulting KV namespace ID in place of `PLACEHOLDER_KV_ID` in `wrangler.toml`:
+Either way, replace the existing `id` of the `OAUTH_KV` binding in `worker/wrangler.toml` (the operator's namespace) with your own KV namespace ID:
 
 ```toml
 [[kv_namespaces]]
@@ -222,6 +219,8 @@ Check the events you want to monitor:
 #### Installation
 
 After creating the app, install it on your account or organization and select the repositories to monitor.
+
+> **Note:** When you add permissions to the app after installing it, you must approve them in your GitHub notification or the app's installation settings. Webhooks will not be delivered until permissions are accepted.
 
 > **Important:** Do not create a separate repository webhook pointing at the same endpoint. The GitHub App handles all webhook deliveries; adding a repository webhook causes duplicates and invalid requests.
 

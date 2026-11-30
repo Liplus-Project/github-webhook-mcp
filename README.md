@@ -40,28 +40,23 @@ The Worker and the bridge ship together, so a bridge from v0.12.0 or later needs
 
 ## Getting Started
 
-### 1. Install the GitHub App
+### 1. Set up your own GitHub App and Worker
 
-Install the **GitHub Webhook MCP** app on your GitHub organization or account:
+github-webhook-mcp is self-hosted: the operator's GitHub App is private and the operator's Worker is not open to external users. Create your own GitHub App and Worker by following the [Self-Hosting Guide](docs/installation.md#self-hosting-guide).
 
-1. Visit the [GitHub App installation page](https://github.com/apps/liplus-webhook-mcp)
-2. Select the organization or account to install on
-3. Choose which repositories to grant access to (or all repositories)
-4. Approve the requested permissions
-
-> **Note:** When the app requests new permissions after an update, you must approve them in your GitHub notification or the app's installation settings. Webhooks will not be delivered until permissions are accepted.
+> **Note:** When you add permissions to your GitHub App after installing it, you must approve them in your GitHub notification or the app's installation settings. Webhooks will not be delivered until permissions are accepted.
 
 > **Important:** Do not create a separate repository webhook for the same endpoint. The GitHub App handles all webhook delivery — a repository webhook would cause duplicate or malformed requests.
 
 ### 2. Set up the MCP client
 
-Continue to the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/wiki/Installation) to connect your AI assistant to the webhook service.
+Continue to the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/wiki/Installation) to connect your AI assistant to your Worker. Set `WEBHOOK_WORKER_URL` to your Worker URL: the built-in default is the operator's instance.
 
 ## Installation
 
 See the [Installation wiki page](https://github.com/Liplus-Project/github-webhook-mcp/wiki/Installation) for the full setup guide, including:
 
-- **Quick Start** with the preview instance
+- **Quick Start** with the setup order
 - **MCP Client Setup** for Claude Desktop, Claude Code CLI, and Codex
 - **Self-Hosting Guide** for Cloudflare Workers deployment
 

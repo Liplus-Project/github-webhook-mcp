@@ -26,13 +26,15 @@ The proxy's two protocol faces are independent: it still speaks the 2025-era MCP
 ## Requirements
 
 - Node.js >= 20
-- A reachable github-webhook-mcp Worker (the public preview default is `https://github-webhook.smgjp.com`; you can also point at your own deployment)
+- Your own github-webhook-mcp Worker, deployed by following the [Self-Hosting Guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md#self-hosting-guide)
 - A web browser (used once to sign in on GitHub via the authorize URL the proxy prints — can be on a different machine from where the MCP client runs)
-- A GitHub App installed on the accounts/organizations whose events you want to receive (the Worker resolves your accessible installations automatically after OAuth)
+- Your own GitHub App (see the same guide) installed on the accounts/organizations whose events you want to receive (the Worker resolves your accessible installations automatically after OAuth)
 
 ## Install / Run
 
 The proxy is published to npm and exposes a `github-webhook-mcp` binary.
+
+Set the `WEBHOOK_WORKER_URL` environment variable to your Worker URL before running it.
 
 Run directly with `npx` (no global install required):
 
@@ -51,7 +53,7 @@ On first run the proxy prints an authorize URL to stderr and tries to open it in
 
 ```
 [github-webhook-mcp] OAuth authorization required.
-[github-webhook-mcp] Opening: https://github-webhook.smgjp.com/oauth/authorize?client_id=abc&state=xyz
+[github-webhook-mcp] Opening: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
 [github-webhook-mcp] Approve in the browser window; the tab can be closed when done.
 [github-webhook-mcp] Waiting for approval (state expires in 600s)...
 ```
@@ -60,7 +62,7 @@ Sign in on GitHub (2FA works as usual), approve access, and close the tab when t
 
 > **Migrating from v0.10.x / v0.11.0.** v0.10.x used a browser-based localhost callback flow; v0.11.0 used a GitHub device code flow. On first run with v0.11.1+, the proxy treats any tokens file whose flow marker does not match the new web flow as inactive and transparently starts the new authorization. One-time re-authentication is required; the legacy file is left in place but ignored.
 
-> **Configure the Callback URL on self-hosted GitHub Apps.** If you self-host the Worker with your own GitHub App, register `https://<your-worker>/oauth/callback` as the **Callback URL**. Without it, the Worker's `/oauth/callback` step fails with "Authorization failed" because GitHub will reject the redirect. **Device Flow** is not used and can stay off. See the [self-hosting guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md) for step-by-step instructions.
+> **Configure the Callback URL on your GitHub App.** Register `https://<your-worker>/oauth/callback` as the **Callback URL**. Without it, the Worker's `/oauth/callback` step fails with "Authorization failed" because GitHub will reject the redirect. **Device Flow** is not used and can stay off. See the [self-hosting guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md) for step-by-step instructions.
 
 ## Updating
 
@@ -85,21 +87,7 @@ npm view github-webhook-mcp version --prefer-online
 
 ### Claude Desktop / Claude Code
 
-Add the server to your MCP client configuration. Example for Claude Desktop (`claude_desktop_config.json`):
-
-```json
-{
-  "mcpServers": {
-    "github-webhook": {
-      "command": "npx",
-      "args": ["-y", "github-webhook-mcp"],
-      "alwaysLoad": true
-    }
-  }
-}
-```
-
-To target a self-hosted Worker, set the `WEBHOOK_WORKER_URL` environment variable:
+Add the server to your MCP client configuration, with `WEBHOOK_WORKER_URL` set to your Worker URL. Example for Claude Desktop (`claude_desktop_config.json`):
 
 ```json
 {
@@ -146,7 +134,7 @@ Notifications are one-way: they include event type, repo, action, title, sender,
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `WEBHOOK_WORKER_URL` | No | `https://github-webhook.smgjp.com` | Base URL of the Cloudflare Worker that exposes the MCP endpoint, the WebSocket stream, and OAuth metadata. |
+| `WEBHOOK_WORKER_URL` | Yes (unless you are the operator) | `https://github-webhook.smgjp.com` | Base URL of the Cloudflare Worker that exposes the MCP endpoint, the WebSocket stream, and OAuth metadata. |
 | `WEBHOOK_OBSERVER` | No | `0` (disabled) | Set exactly to `1` for raw pending status and noninteractive authentication using an existing saved access token. |
 | `WEBHOOK_CHANNEL` | No | `1` (enabled) | Set to `0` to disable the WebSocket connection and `claude/channel` notifications. |
 
@@ -157,7 +145,7 @@ OAuth client registration and tokens are stored in:
 
 Delete these files to force a fresh authorization flow.
 
-> **Note on the default Worker URL.** `https://github-webhook.smgjp.com` is a preview instance offered for evaluation. It has no SLA and may change or stop without notice. For production use, deploy your own Worker (see the main repository's [installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md)) and set `WEBHOOK_WORKER_URL` accordingly.
+> **Note on the default Worker URL.** `https://github-webhook.smgjp.com` is the operator's instance and is not open to external users. Deploy your own Worker by following the [Self-Hosting Guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md#self-hosting-guide) and set `WEBHOOK_WORKER_URL` to its URL.
 
 ### Passive observer connections
 
