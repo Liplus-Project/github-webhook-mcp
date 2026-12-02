@@ -1,6 +1,6 @@
-// Ambient declaration of the vitest-pool-workers `cloudflare:test` virtual module,
+// Ambient declaration of the @cloudflare/vitest-plugin `cloudflare:test` virtual module,
 // scoped to just what the test/workers/**/*.test.ts files use. Declared by hand
-// (instead of `/// <reference types="@cloudflare/vitest-pool-workers/types" />`)
+// (instead of `/// <reference types="@cloudflare/vitest-plugin/types" />`)
 // so the worker's `tsc --noEmit` does not pull a newer @cloudflare/workers-types
 // whose stricter binding types could conflict with existing src code.
 // DurableObjectNamespace / DurableObjectStub are global via the worker's

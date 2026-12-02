@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { cloudflarePool, cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import { cloudflarePool, cloudflareTest } from "@cloudflare/vitest-plugin";
 
 // Workers-realistic pool: runs test/workers/**/*.test.ts inside workerd with the
 // two SQLite-backed Durable Objects (WebhookStore / TenantRegistry). No D1 and no

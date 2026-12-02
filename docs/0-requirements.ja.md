@@ -340,7 +340,7 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 | パッケージ | 用途 |
 |-----------|------|
 | agents | Cloudflare Agents SDK (`createMcpHandler` — Worker 向けステートレス MCP ハンドラ) |
-| @modelcontextprotocol/server | MCP SDK v2 サーバー（プロトコル版 2026-07-28。`agents` が非 optional peer として exact 2.0.0 を要求するため exact 固定） |
+| @modelcontextprotocol/server | MCP SDK v2 サーバー（プロトコル版 2026-07-28。`agents` 0.34.x が peer として exact 2.4.0 を要求するため exact 固定） |
 | zod | スキーマバリデーション |
 
 OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）。`@cloudflare/workers-oauth-provider` は v0.11.0 で撤去済み。v0.11.1 で Worker-hosted web OAuth に切り替え（device authorization grant は撤去）。
