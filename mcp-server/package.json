@@ -27,6 +27,9 @@
     "@anthropic-ai/mcpb": "^2.1.2",
     "typescript": "^5.9.3"
   },
+  "overrides": {
+    "tmp": "^0.2.6"
+  },
   "engines": {
     "node": ">=20.0.0"
   },
