@@ -69,7 +69,7 @@ export function checkApiRateLimit(ip: string): boolean {
 /**
  * Check rate limit for outbound Client ID Metadata Document resolution (#254).
  *
- * Counted only when an unauthenticated /oauth/authorize or /oauth/token call
+ * Counted only when an unauthenticated /oauth/web_authorization or /oauth/token call
  * would make the Worker resolve and fetch an attacker-chosen URL (cache miss,
  * not the Worker's own document, not a DCR id). Its own bucket, so it neither
  * spends nor is spent by the /mcp + /events budget. A legitimate CIMD client

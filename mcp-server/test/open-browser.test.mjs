@@ -1,191 +1,134 @@
 /**
- * Argument-construction tests for openBrowser() platform branches.
+ * Browser launch tests against the real launcher in server/web-auth-security.js
+ * (shared by server/index.js and local-mcp/src/index.ts).
  *
- * Root cause of #211: on Windows the previous implementation passed the
- * OAuth authorize URL to `cmd.exe /c start "" <URL>` unquoted. cmd.exe
- * interprets `&` as a command separator, truncating URLs like
- *   https://worker/oauth/authorize?client_id=X&state=Y
- * at `&state=...`, dropping the state parameter and breaking the Worker's
- * `/oauth/authorize` handler (`invalid_request: state parameter is required`).
- *
- * The v0.11.2 fix wraps the URL in double quotes and runs through a shell
- * so that cmd.exe treats the quoted `&` as literal. macOS (`open`) and
- * Linux (`xdg-open`) branches are unaffected because both launchers accept
- * `&` as a normal argv character.
- *
- * We re-implement openBrowser() inline for the same reason migration.test.mjs
- * and web-auth-required.test.mjs do: server/index.js cannot be imported
- * without starting an MCP server (top-level await on server.connect).
- * The assertions below lock down the argv shape for each platform and
- * verify the `&`-containing URL survives intact to the spawn boundary.
+ * Contract:
+ *   - no platform branch runs through a shell; the URL is exactly one argv
+ *     element, so no character in it is interpreted as a command
+ *   - the element is the normalized `URL.href`, never the raw string
+ *   - only http(s) URLs are launched
+ *   - `&` inside the URL survives (regression guard for #211, where the
+ *     state parameter was dropped on Windows)
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { browserLaunchCommand, openBrowser } from "../server/web-auth-security.js";
 
-/**
- * Platform-parameterised mirror of openBrowser() from server/index.js.
- * Returns the exact { command, args, options } tuple that would be passed
- * to child_process.spawn, without actually spawning anything.
- */
-function buildSpawnArgsForPlatform(plat, url) {
-  let command;
-  let args;
-  const options = { detached: true, stdio: "ignore" };
+const PLATFORMS = ["win32", "darwin", "linux"];
+const WIN_ENV = { SystemRoot: "C:\\Windows" };
+const AUTHORIZE_URL = "https://worker.example.com/oauth/authorize?request=abc123&x=y";
 
-  if (plat === "win32") {
-    command = `start "" "${url}"`;
-    args = [];
-    options.shell = true;
-  } else if (plat === "darwin") {
-    command = "open";
-    args = [url];
-  } else {
-    command = "xdg-open";
-    args = [url];
-  }
-
-  return { command, args, options };
+function launch(plat, url) {
+  return browserLaunchCommand(url, plat, WIN_ENV);
 }
 
-const AUTHORIZE_URL_WITH_AMPERSAND =
-  "https://github-webhook.smgjp.com/oauth/authorize?client_id=abc123&state=xyz789";
-
-test("windows branch wraps URL in double quotes and runs through shell", () => {
-  const { command, args, options } = buildSpawnArgsForPlatform(
-    "win32",
-    AUTHORIZE_URL_WITH_AMPERSAND,
-  );
-
-  // The command string must quote the URL so cmd.exe treats `&` as literal.
-  assert.equal(
-    command,
-    `start "" "${AUTHORIZE_URL_WITH_AMPERSAND}"`,
-    "windows command must be `start \"\" \"<url>\"` with the URL in quotes",
-  );
-  assert.ok(
-    command.includes(`"${AUTHORIZE_URL_WITH_AMPERSAND}"`),
-    "authorize URL must appear inside the outer double-quote pair",
-  );
-  assert.deepEqual(args, [], "no separate argv when using shell: true");
-  assert.equal(options.shell, true, "shell: true is required for the cmd.exe builtin `start`");
+test("windows launches rundll32 with argv, no shell", () => {
+  const { command, args, options } = launch("win32", AUTHORIZE_URL);
+  assert.equal(command, "C:\\Windows\\System32\\rundll32.exe");
+  assert.deepEqual(args, ["url.dll,FileProtocolHandler", AUTHORIZE_URL]);
+  assert.equal(options.shell, undefined);
   assert.equal(options.detached, true);
   assert.equal(options.stdio, "ignore");
 });
 
-test("windows branch preserves the state parameter across & (regression for #211)", () => {
-  const { command } = buildSpawnArgsForPlatform(
-    "win32",
-    AUTHORIZE_URL_WITH_AMPERSAND,
-  );
-
-  // The whole URL, including everything after `&`, must appear verbatim in
-  // the command string — this is the condition that lets cmd.exe's quote
-  // handling keep `&state=xyz789` attached to the authorize URL instead of
-  // treating it as a second command.
-  assert.ok(
-    command.includes("&state=xyz789"),
-    "state parameter must survive on the Windows command line",
-  );
-  assert.ok(
-    command.includes("client_id=abc123"),
-    "client_id must also survive on the Windows command line",
-  );
+test("macOS and Linux pass the URL as a single argv element", () => {
+  assert.deepEqual(launch("darwin", AUTHORIZE_URL).args, [AUTHORIZE_URL]);
+  assert.equal(launch("darwin", AUTHORIZE_URL).command, "open");
+  assert.deepEqual(launch("linux", AUTHORIZE_URL).args, [AUTHORIZE_URL]);
+  assert.equal(launch("linux", AUTHORIZE_URL).command, "xdg-open");
 });
 
-test("darwin branch uses `open` with the URL as a plain argv", () => {
-  const { command, args, options } = buildSpawnArgsForPlatform(
-    "darwin",
-    AUTHORIZE_URL_WITH_AMPERSAND,
-  );
-
-  assert.equal(command, "open");
-  assert.deepEqual(args, [AUTHORIZE_URL_WITH_AMPERSAND]);
-  assert.notEqual(options.shell, true, "no shell needed on macOS");
-});
-
-test("linux branch uses `xdg-open` with the URL as a plain argv", () => {
-  const { command, args, options } = buildSpawnArgsForPlatform(
-    "linux",
-    AUTHORIZE_URL_WITH_AMPERSAND,
-  );
-
-  assert.equal(command, "xdg-open");
-  assert.deepEqual(args, [AUTHORIZE_URL_WITH_AMPERSAND]);
-  assert.notEqual(options.shell, true, "no shell needed on Linux");
-});
-
-test("non-win32 platforms pass URL as single argv element (no cmd interpretation)", () => {
-  for (const plat of ["darwin", "linux", "freebsd", "openbsd"]) {
-    const { args } = buildSpawnArgsForPlatform(plat, AUTHORIZE_URL_WITH_AMPERSAND);
-    assert.equal(args.length, 1, `${plat}: URL must be a single argv element`);
-    assert.equal(
-      args[0],
-      AUTHORIZE_URL_WITH_AMPERSAND,
-      `${plat}: URL must survive verbatim (argv bypasses shell interpretation)`,
-    );
+test("no platform uses a shell", () => {
+  for (const plat of PLATFORMS) {
+    const { options } = launch(plat, AUTHORIZE_URL);
+    assert.ok(!("shell" in options) || options.shell === false, plat);
   }
 });
 
-/**
- * Integration-style test: swap in a fake spawn and verify openBrowser's
- * caller-visible side effects. The inline openBrowser mirrors server/index.js
- * exactly; the fake spawn captures the call shape and exposes a `.on` hook so
- * the error-handler wiring is exercised too.
- */
-test("openBrowser dispatches to spawn with platform-correct arguments", () => {
-  const calls = [];
+test("& and the query parameters after it survive intact (regression for #211)", () => {
+  for (const plat of PLATFORMS) {
+    const url = launch(plat, AUTHORIZE_URL).args.at(-1);
+    assert.equal(new URL(url).searchParams.get("request"), "abc123", plat);
+    assert.equal(new URL(url).searchParams.get("x"), "y", plat);
+  }
+});
 
-  function fakeSpawn(command, args, options) {
+test("double quotes never reach the launcher raw", () => {
+  const raw = 'https://worker.example.com/oauth/authorize?request=a"b&c="d e"';
+  for (const plat of PLATFORMS) {
+    const url = launch(plat, raw).args.at(-1);
+    assert.ok(!url.includes('"'), `${plat}: ${url}`);
+    assert.ok(!url.includes(" "), `${plat}: ${url}`);
+    assert.equal(url, new URL(raw).href);
+  }
+  const inPath = launch("win32", 'https://worker.example.com/a"&calc&"/b').args.at(-1);
+  assert.equal(inPath, "https://worker.example.com/a%22&calc&%22/b");
+});
+
+test("%VAR% sequences are passed as literal argv text, not expanded", () => {
+  const raw = "https://worker.example.com/%PATH%/x?y=%USERPROFILE%";
+  const { args, options } = launch("win32", raw);
+  assert.equal(args[1], new URL(raw).href);
+  assert.ok(args[1].includes("%PATH%"));
+  assert.ok(args[1].includes("%USERPROFILE%"));
+  assert.equal(options.shell, undefined, "nothing would expand them");
+});
+
+test("non-http(s) and malformed URLs are refused", () => {
+  for (const bad of [
+    "file:///C:/Windows/System32/calc.exe",
+    "javascript:alert(1)",
+    "ms-settings:",
+    "\\\\host\\share\\x.exe",
+    "not a url",
+    "",
+    "https://user:pass@worker.example.com/",
+  ]) {
+    for (const plat of PLATFORMS) {
+      assert.throws(() => launch(plat, bad), /non-http/, `${plat}: ${bad}`);
+    }
+  }
+});
+
+test("openBrowser spawns the computed argv and never a shell", () => {
+  const calls = [];
+  const spawnImpl = (command, args, options) => {
     calls.push({ command, args, options });
-    return {
-      on: () => {},
-      unref: () => {},
-    };
+    return { on() {}, unref() {} };
+  };
+  const raw = 'https://worker.example.com/x"&whoami&"?q=%TEMP%';
+  for (const plat of PLATFORMS) {
+    assert.equal(openBrowser(raw, { spawnImpl, plat, env: WIN_ENV, log: () => {} }), true);
   }
-
-  function openBrowser(url, plat) {
-    if (!url || typeof url !== "string") return;
-    const { command, args, options } = buildSpawnArgsForPlatform(plat, url);
-    const child = fakeSpawn(command, args, options);
-    child.on("error", () => {});
-    if (typeof child.unref === "function") child.unref();
-  }
-
-  openBrowser(AUTHORIZE_URL_WITH_AMPERSAND, "win32");
-  openBrowser(AUTHORIZE_URL_WITH_AMPERSAND, "darwin");
-  openBrowser(AUTHORIZE_URL_WITH_AMPERSAND, "linux");
-
   assert.equal(calls.length, 3);
-
-  // win32
-  assert.equal(calls[0].command, `start "" "${AUTHORIZE_URL_WITH_AMPERSAND}"`);
-  assert.equal(calls[0].options.shell, true);
-
-  // darwin
-  assert.equal(calls[1].command, "open");
-  assert.deepEqual(calls[1].args, [AUTHORIZE_URL_WITH_AMPERSAND]);
-
-  // linux
-  assert.equal(calls[2].command, "xdg-open");
-  assert.deepEqual(calls[2].args, [AUTHORIZE_URL_WITH_AMPERSAND]);
+  for (const call of calls) {
+    assert.ok(!call.options.shell);
+    assert.equal(call.args.at(-1), new URL(raw).href);
+    assert.ok(!call.command.includes(" "), "command is an executable path, not a command line");
+  }
 });
 
-test("openBrowser is a no-op on empty/invalid input", () => {
-  const calls = [];
-  function fakeSpawn() {
-    calls.push("called");
-    return { on: () => {}, unref: () => {} };
-  }
-  function openBrowser(url, plat) {
-    if (!url || typeof url !== "string") return;
-    const { command, args, options } = buildSpawnArgsForPlatform(plat, url);
-    fakeSpawn(command, args, options);
-  }
+test("openBrowser does not spawn for a refused URL and reports instead", () => {
+  let spawned = false;
+  const lines = [];
+  const ok = openBrowser("file:///etc/passwd", {
+    spawnImpl: () => { spawned = true; return { on() {}, unref() {} }; },
+    plat: "win32",
+    env: WIN_ENV,
+    log: (line) => lines.push(line),
+  });
+  assert.equal(ok, false);
+  assert.equal(spawned, false);
+  assert.equal(lines.length, 1);
+});
 
-  openBrowser("", "win32");
-  openBrowser(null, "win32");
-  openBrowser(undefined, "win32");
-  openBrowser(42, "win32");
-
-  assert.equal(calls.length, 0, "invalid URLs must short-circuit before spawn");
+test("openBrowser treats a spawn failure as non-fatal", () => {
+  const lines = [];
+  const ok = openBrowser(AUTHORIZE_URL, {
+    spawnImpl: () => { throw new Error("ENOENT"); },
+    plat: "linux",
+    log: (line) => lines.push(line),
+  });
+  assert.equal(ok, false);
+  assert.match(lines[0], /Open this URL manually/);
 });

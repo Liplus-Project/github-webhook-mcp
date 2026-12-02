@@ -38,12 +38,15 @@ export interface ClientRecord {
 /**
  * Web OAuth polling state.
  *
- * The MCP bridge obtains a `state` by calling GET /oauth/authorize, opens the
- * browser to let the user complete GitHub's web OAuth, and polls
- * POST /oauth/token with grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll
- * against that `state`. The callback handler flips the record to `approved` and
- * attaches the freshly-issued access/refresh tokens; the next poll consumes
- * them and the record is deleted.
+ * The MCP bridge starts a request with POST /oauth/web_authorization (sending a
+ * PKCE code_challenge) and receives a Worker-generated `state` plus a short
+ * user_code. It opens the consent page (GET /oauth/authorize?request=<state>)
+ * in the browser and shows the user_code to its user. The consent page accepts
+ * the code, binds the browser with a cookie, and redirects to GitHub. The
+ * callback handler requires that browser binding, flips the record to
+ * `approved` and attaches the freshly-issued access/refresh tokens; the next
+ * poll, which must present the PKCE code_verifier, consumes them and the
+ * record is deleted.
  */
 export interface WebAuthStateRecord {
   state: string;
@@ -52,6 +55,17 @@ export interface WebAuthStateRecord {
   scope: string;
   /** Absolute expiry time (epoch seconds). */
   expires_at: number;
+  /** PKCE S256 code_challenge sent at request start; the poll must match it. */
+  code_challenge?: string;
+  /** SHA-256 (base64url) of the normalized user_code shown by the bridge. */
+  user_code_hash?: string;
+  /** Wrong user_code submissions so far; the request is denied at the limit. */
+  user_code_attempts?: number;
+  /**
+   * SHA-256 (base64url) of the browser-binding cookie set when the user_code
+   * was accepted. Present = code verified; the callback must present the cookie.
+   */
+  browser_binding?: string;
   /**
    * Approval state:
    *   pending   — user has not completed authorization yet
@@ -244,6 +258,12 @@ export function randomToken(bytes = 32): string {
   const buf = new Uint8Array(bytes);
   crypto.getRandomValues(buf);
   return base64UrlEncode(buf);
+}
+
+/** SHA-256 of a UTF-8 string, base64url without padding (PKCE S256 shape). */
+export async function sha256Base64Url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return base64UrlEncode(new Uint8Array(digest));
 }
 
 export function grantIdFor(userId: string): string {

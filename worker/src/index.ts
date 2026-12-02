@@ -11,7 +11,9 @@
  *   GET  /.well-known/oauth-authorization-server   RFC 8414 metadata (oauth.ts)
  *   GET  /oauth/client-metadata.json               First-party Client ID Metadata Document (oauth.ts)
  *   POST /oauth/register                           RFC 7591 dynamic registration (oauth.ts)
- *   GET  /oauth/authorize                          State issuance + GitHub redirect (oauth.ts)
+ *   POST /oauth/web_authorization                  Request start: PKCE challenge → state + user_code (oauth.ts)
+ *   GET  /oauth/authorize                          Consent page asking for the user_code (oauth.ts)
+ *   POST /oauth/authorize                          Code check + browser binding + GitHub redirect (oauth.ts)
  *   GET  /oauth/callback                           GitHub code → bearer token exchange (oauth.ts)
  *   POST /oauth/token                              Web-auth polling + refresh_token (oauth.ts)
  *
