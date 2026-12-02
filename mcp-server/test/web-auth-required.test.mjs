@@ -24,6 +24,10 @@ function formatAuthRequiredResponse(pending) {
   parts.push("OAuth authorization required.");
   parts.push("");
   parts.push(`Open this URL in your browser: ${pending.authorize_url}`);
+  if (pending.user_code) {
+    parts.push(`When the page asks for a code, enter: ${pending.user_code}`);
+    parts.push("Enter this code only on the page this client opened; never give it to anyone.");
+  }
   parts.push("");
   if (pending.expires_at) {
     const remainingMs = pending.expires_at - Date.now();
@@ -99,6 +103,18 @@ test("auth-required response tells the user to retry after GitHub sign-in", () =
     /Sign in on GitHub/i.test(text),
     "expected explicit mention of GitHub sign-in",
   );
+});
+
+test("auth-required response shows the user_code separately from the URL", () => {
+  const pending = {
+    authorize_url: "https://github-webhook.smgjp.com/oauth/authorize?request=xyz",
+    user_code: "BCDF-GHJK",
+    expires_at: Date.now() + 600_000,
+  };
+  const text = buildAuthRequiredToolResult(pending).content[0].text;
+  assert.ok(text.includes("enter: BCDF-GHJK"));
+  assert.ok(!pending.authorize_url.includes(pending.user_code));
+  assert.match(text, /never give it to anyone/);
 });
 
 test("response is marked isError so hosts render it as a failed tool call", () => {

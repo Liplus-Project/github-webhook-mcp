@@ -4,6 +4,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
+import { isUserCode } from "./web-auth-security.js";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const random = () => randomBytes(32).toString("hex");
@@ -164,8 +165,10 @@ export async function coordinateWebAuth({ workerUrl, tokenDir, runOwner, onPendi
             assertOwner();
             const url = new URL(value.authorize_url);
             if (!["http:", "https:"].includes(url.protocol)) throw failure();
+            if (value.user_code != null && !isUserCode(value.user_code)) throw failure();
             snapshot = { ...snapshot, status: "pending", pending: {
-              authorize_url: url.href, expires_at: record.expires_at } };
+              authorize_url: url.href, expires_at: record.expires_at,
+              ...(value.user_code != null ? { user_code: value.user_code } : {}) } };
             onPending(snapshot.pending);
           },
         }), interrupted]);
@@ -217,8 +220,11 @@ export async function coordinateWebAuth({ workerUrl, tokenDir, runOwner, onPendi
         if (current.status === "pending") {
           if (typeof current.pending?.authorize_url !== "string" ||
               current.pending.expires_at !== existing.expires_at ||
+              (current.pending.user_code !== undefined && !isUserCode(current.pending.user_code)) ||
               !["http:", "https:"].includes(new URL(current.pending.authorize_url).protocol)) throw failure();
-          onPending(current.pending);
+          onPending({ authorize_url: new URL(current.pending.authorize_url).href,
+            expires_at: current.pending.expires_at,
+            ...(current.pending.user_code !== undefined ? { user_code: current.pending.user_code } : {}) });
           followedGeneration = current.generation;
           followDeadline = existing.expires_at;
         }

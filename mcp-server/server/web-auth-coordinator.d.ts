@@ -1,6 +1,6 @@
 export const WEB_AUTH_START_MS: number;
 export const WEB_AUTH_LIFETIME_MS: number;
-export interface PendingWebAuth { authorize_url: string; expires_at: number }
+export interface PendingWebAuth { authorize_url: string; expires_at: number; user_code?: string }
 export interface CoordinatedTokens {
   flow: string;
   access_token: string;
@@ -17,7 +17,7 @@ export function coordinateWebAuth(options: {
   onPending: (pending: PendingWebAuth) => void;
   runOwner: (owner: {
     signal: AbortSignal; assertOwner: () => void;
-    pending: (pending: { authorize_url: string }) => void;
+    pending: (pending: { authorize_url: string; user_code?: string | null }) => void;
   }) => Promise<CoordinatedTokens>;
   startMs?: number; lifetimeMs?: number; settleMs?: number;
 }): Promise<CoordinatedTokens>;

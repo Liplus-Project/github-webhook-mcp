@@ -7,14 +7,17 @@
  * Optionally listens via WebSocket for real-time channel notifications
  * (enables DO hibernation on the Worker side).
  *
- * v0.11.1: authenticates via a Worker-hosted web OAuth flow.
- *   1. Bridge generates a random `state` and opens
- *      `https://<worker>/oauth/authorize?client_id=<cid>&state=<state>` in
- *      the local browser. The Worker redirects to GitHub's standard web OAuth
- *      (familiar login + 2FA UX).
+ * Authenticates via a Worker-hosted web OAuth flow bound to this client.
+ *   1. Bridge starts a request at the Worker's `web_authorization_endpoint`
+ *      with a PKCE challenge and gets a state, a short user_code and the
+ *      consent page URL. It opens the page in the local browser (no shell)
+ *      and shows the user_code on stderr and in the auth-required tool
+ *      response. The consent page takes the code and continues to GitHub's
+ *      standard web OAuth (familiar login + 2FA UX) in that browser only.
  *   2. Bridge polls `https://<worker>/oauth/token` with
- *      `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll`
- *      against the same state.
+ *      `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll`,
+ *      the state and its PKCE code_verifier.
+ *   Endpoints read from discovery must be same-origin with WEBHOOK_WORKER_URL.
  *   3. Refresh `invalid_grant` triggers a tokens-file re-read before fallback:
  *      a sibling Claude Code process may have refreshed already, so we adopt
  *      its rotation rather than starting a fresh web flow.
@@ -48,13 +51,12 @@ import {
   CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { homedir, platform as osPlatform } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { coordinateWebAuth } from "./web-auth-coordinator.js";
+import { beginWebAuthorization, openBrowser, validateOAuthMetadata } from "./web-auth-security.js";
 import { refreshClientId, selectOAuthClient } from "./oauth-client.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocketClient from "ws";
@@ -122,7 +124,9 @@ async function discoverOAuthMetadata(signal) {
   if (!res.ok) {
     throw new Error(`OAuth discovery failed: ${res.status}`);
   }
-  return await res.json();
+  // Every endpoint the bridge opens or sends credentials to must stay on the
+  // configured Worker origin.
+  return validateOAuthMetadata(await res.json(), WORKER_URL);
 }
 
 async function loadClientRegistration() {
@@ -181,69 +185,13 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function generateState() {
-  return randomBytes(32).toString("base64url");
-}
-
-/**
- * Best-effort platform-native browser launcher for the web-flow authorize URL.
- * Failures are non-fatal: we still surface the URL on stderr / in the tool
- * response so the user can open it manually.
- */
-function openBrowser(url) {
-  if (!url || typeof url !== "string") return;
-  try {
-    const plat = osPlatform();
-    let command;
-    let args;
-    let options = { detached: true, stdio: "ignore" };
-
-    if (plat === "win32") {
-      // `start` is a cmd.exe builtin, not a standalone executable, so the
-      // command must run through a shell. The empty "" is the window-title
-      // placeholder expected by `start` when the following token is quoted.
-      //
-      // URL-quoting is mandatory on Windows: cmd.exe treats `&` as a command
-      // separator unless the argument is wrapped in double quotes, so an
-      // unquoted OAuth authorize URL like
-      //   https://worker/oauth/authorize?client_id=X&state=Y
-      // would truncate at `&state=` and drop the `state` parameter (v0.11.2
-      // fix for #211). `shell: true` hands the full command string to
-      // cmd.exe so the outer quotes survive argv reassembly intact.
-      command = `start "" "${url}"`;
-      args = [];
-      options.shell = true;
-    } else if (plat === "darwin") {
-      command = "open";
-      args = [url];
-    } else {
-      command = "xdg-open";
-      args = [url];
-    }
-
-    const child = spawn(command, args, options);
-    child.on("error", (err) => {
-      process.stderr.write(
-        `[github-webhook-mcp] Failed to auto-open browser (${err.message || err}). ` +
-        `Open this URL manually: ${url}\n`,
-      );
-    });
-    if (typeof child.unref === "function") child.unref();
-  } catch (err) {
-    process.stderr.write(
-      `[github-webhook-mcp] Failed to auto-open browser (${err && err.message ? err.message : err}). ` +
-      `Open this URL manually: ${url}\n`,
-    );
-  }
-}
-
 /**
  * Poll the Worker's /oauth/token endpoint until the user approves, denies, or
  * the state expires. The Worker mirrors RFC 8628's polling error shape so we
  * can surface `authorization_pending` without exposing the poll to the user.
  */
-async function pollForWebAuthToken(metadata, client, state, expiresInSec, signal) {
-  const endpoint = metadata.token_endpoint || `${WORKER_URL}/oauth/token`;
+async function pollForWebAuthToken(metadata, client, state, codeVerifier, expiresInSec, signal) {
+  const endpoint = metadata.token_endpoint;
   const interval = 2; // Worker issues Bearer tokens quickly; 2s poll is plenty.
   const deadline = Date.now() + (expiresInSec || 600) * 1000;
 
@@ -260,7 +208,9 @@ async function pollForWebAuthToken(metadata, client, state, expiresInSec, signal
           grant_type: WEB_AUTH_POLL_GRANT,
           state,
           client_id: client.client_id,
+          ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
         }),
+        redirect: "error",
       });
     } catch (err) {
       if (signal.aborted) throw signal.reason;
@@ -331,18 +281,23 @@ async function performOAuthFlow() {
       const client = await selectOAuthClient(metadata, WORKER_URL,
         () => ensureClientRegistration(metadata, signal, assertOwner));
       assertOwner();
-      const state = generateState();
-      const endpoint = metadata.authorization_endpoint || `${WORKER_URL}/oauth/authorize`;
-      const authorizeUrl = `${endpoint}?client_id=${encodeURIComponent(client.client_id)}&state=${encodeURIComponent(state)}`;
-      pending({ authorize_url: authorizeUrl });
+      const request = await beginWebAuthorization({
+        metadata, workerUrl: WORKER_URL, clientId: client.client_id, signal,
+      });
+      assertOwner();
+      pending({ authorize_url: request.authorize_url, user_code: request.user_code });
       process.stderr.write([
         "", "[github-webhook-mcp] OAuth authorization required.",
-        `[github-webhook-mcp] Opening: ${authorizeUrl}`,
+        `[github-webhook-mcp] Opening: ${request.authorize_url}`,
+        ...(request.user_code
+          ? [`[github-webhook-mcp] When the page asks for a code, enter: ${request.user_code}`]
+          : ["[github-webhook-mcp] Warning: this Worker does not bind sign-in to this client; update the Worker."]),
         "[github-webhook-mcp] Approve in the browser window; the tab can be closed when done.",
-        "[github-webhook-mcp] Waiting for approval (state expires in 600s)...", "",
+        `[github-webhook-mcp] Waiting for approval (request expires in ${request.expires_in}s)...`, "",
       ].join("\n"));
-      openBrowser(authorizeUrl);
-      const data = await pollForWebAuthToken(metadata, client, state, 600, signal);
+      openBrowser(request.authorize_url);
+      const data = await pollForWebAuthToken(metadata, client, request.state, request.code_verifier,
+        request.expires_in, signal);
       if (!data.access_token) throw new Error("Token response missing access_token");
       return { flow: TOKENS_FLOW_MARKER, client_id: client.client_id,
         access_token: data.access_token, refresh_token: data.refresh_token,
@@ -381,6 +336,7 @@ async function refreshAccessToken(refreshToken, tokenClientId) {
       refresh_token: refreshToken,
       client_id: clientId,
     }),
+    redirect: "error",
   });
 
   if (!res.ok) {
@@ -883,6 +839,10 @@ function formatAuthRequiredResponse(pending) {
   parts.push("OAuth authorization required.");
   parts.push("");
   parts.push(`Open this URL in your browser: ${pending.authorize_url}`);
+  if (pending.user_code) {
+    parts.push(`When the page asks for a code, enter: ${pending.user_code}`);
+    parts.push("Enter this code only on the page this client opened; never give it to anyone.");
+  }
   parts.push("");
   if (pending.expires_at) {
     const remainingMs = pending.expires_at - Date.now();

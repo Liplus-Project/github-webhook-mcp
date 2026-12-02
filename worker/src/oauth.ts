@@ -17,8 +17,10 @@
  *   GET  /oauth/client-metadata.json               First-party Client ID Metadata Document (#254)
  *   POST /oauth/register                           RFC 7591 dynamic registration (deprecated in
  *                                                  MCP 2026-07-28, kept for compatibility)
- *   GET  /oauth/authorize                          State issuance + GitHub redirect
- *   GET  /oauth/callback                           GitHub code → bearer token exchange
+ *   POST /oauth/web_authorization                  Request start (PKCE challenge → state + user_code)
+ *   GET  /oauth/authorize                          Consent page (asks for the user_code)
+ *   POST /oauth/authorize                          Code check, browser binding, GitHub redirect
+ *   GET  /oauth/callback                           GitHub code → bearer token exchange (bound browser only)
  *   POST /oauth/token                              Web auth polling + refresh_token
  *
  * Client identification (#254): a client_id is either an opaque id issued by
@@ -52,6 +54,7 @@ import {
   putRefreshToken,
   putWebAuthState,
   randomToken,
+  sha256Base64Url,
   type ClientRecord,
   type GrantRecord,
   kvClientMetadataCache,
@@ -146,8 +149,14 @@ export async function handleOAuthRequest(
   if (path === "/oauth/register" && request.method === "POST") {
     return handleRegister(request, env);
   }
+  if (path === "/oauth/web_authorization" && request.method === "POST") {
+    return handleWebAuthorization(request, env);
+  }
   if (path === "/oauth/authorize" && request.method === "GET") {
     return handleAuthorize(request, env);
+  }
+  if (path === "/oauth/authorize" && request.method === "POST") {
+    return handleAuthorizeSubmit(request, env);
   }
   if (path === "/oauth/callback" && request.method === "GET") {
     return handleCallback(request, env);
@@ -170,7 +179,10 @@ function handleMetadata(request: Request): Response {
     client_id_metadata_document_supported: true,
     registration_endpoint: `${origin}/oauth/register`,
     authorization_endpoint: `${origin}/oauth/authorize`,
+    // Where a bridge starts a request (PKCE challenge in, user_code out).
+    web_authorization_endpoint: `${origin}/oauth/web_authorization`,
     token_endpoint: `${origin}/oauth/token`,
+    code_challenge_methods_supported: ["S256"],
     grant_types_supported: [
       WEB_AUTH_POLL_GRANT,
       "refresh_token",
@@ -308,52 +320,308 @@ async function handleRegister(request: Request, env: OAuthEnv): Promise<Response
   }, { status: 201 });
 }
 
-// ── /oauth/authorize ──────────────────────────────────────────────
+// ── /oauth/web_authorization (request start) ──────────────────────
+
+/** RFC 8628 §6.1 base-20 alphabet: no vowels, no easily confused characters. */
+const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
+const USER_CODE_LENGTH = 8;
+/** Wrong user_code submissions tolerated per request before it is denied. */
+export const USER_CODE_MAX_ATTEMPTS = 5;
+/** Cookie holding the anti-CSRF token of the consent form. */
+const FORM_COOKIE = "__Host-gwm_form";
+/** Cookie binding the browser that entered the user_code to the callback. */
+const BINDING_COOKIE = "__Host-gwm_auth";
+
+function generateUserCode(): string {
+  let out = "";
+  const buf = new Uint8Array(1);
+  while (out.length < USER_CODE_LENGTH) {
+    crypto.getRandomValues(buf);
+    // Rejection sampling keeps the distribution uniform over 20 symbols.
+    if (buf[0] >= 240) continue;
+    out += USER_CODE_ALPHABET[buf[0] % USER_CODE_ALPHABET.length];
+  }
+  return `${out.slice(0, 4)}-${out.slice(4)}`;
+}
+
+/** Uppercase, keep alphabet letters only ("bcdf-ghjk" and "BCDFGHJK" match). */
+function normalizeUserCode(input: string): string {
+  return input.toUpperCase().replace(/[^A-Z]/g, "");
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 /**
- * Issue a pending web_auth_state record and redirect the user agent to the
- * GitHub web OAuth flow. The bridge opens this URL in the local browser; the
- * Worker is the redirect_uri target (see handleCallback), so the approval
- * never needs to return to the client's host.
+ * Start a web authorization request. The bridge sends its client_id and a PKCE
+ * S256 code_challenge; the Worker generates the request `state` (the client
+ * no longer chooses it) and a short user_code the bridge shows its user. The
+ * response mirrors RFC 8628 §3.2 except that no `verification_uri_complete`
+ * is returned: the code is never carried in a URL, so whoever only holds the
+ * consent link cannot complete the request.
  */
-async function handleAuthorize(request: Request, env: OAuthEnv): Promise<Response> {
-  const url = new URL(request.url);
-  const clientId = url.searchParams.get("client_id");
-  const state = url.searchParams.get("state");
-  const scope = url.searchParams.get("scope") ?? "";
+async function handleWebAuthorization(request: Request, env: OAuthEnv): Promise<Response> {
+  const form = await readForm(request);
+  const clientId = form.get("client_id");
+  const challenge = form.get("code_challenge");
+  const method = form.get("code_challenge_method");
 
   if (!clientId) {
     return oauthError("invalid_request", "client_id is required", 400);
   }
-  if (!state || state.length < 8) {
-    return oauthError("invalid_request", "state parameter is required (min 8 chars)", 400);
+  if (method !== "S256" || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+    return oauthError(
+      "invalid_request",
+      "code_challenge (base64url SHA-256) with code_challenge_method=S256 is required",
+      400,
+    );
   }
 
   const rejected = await checkClient(env, clientId, requestOrigin(request), WEB_AUTH_POLL_GRANT);
   if (rejected) return rejected;
 
-  const now = nowSec();
+  const origin = new URL(request.url).origin;
+  const state = randomToken(32);
+  const userCode = generateUserCode();
   const record: WebAuthStateRecord = {
     state,
     client_id: clientId,
-    scope,
-    expires_at: now + WEB_AUTH_STATE_TTL,
+    scope: "",
+    expires_at: nowSec() + WEB_AUTH_STATE_TTL,
     status: "pending",
+    code_challenge: challenge,
+    user_code_hash: await sha256Base64Url(normalizeUserCode(userCode)),
+    user_code_attempts: 0,
   };
   await putWebAuthState(env.OAUTH_KV, record);
 
-  // Always redirect to our own /oauth/callback so the approval step returns to
-  // the Worker rather than the client's localhost. This is the fix for RC2
-  // (#195): no ephemeral port to bind or re-bind.
-  const redirectUri = `${url.origin}/oauth/callback`;
+  return jsonResponse({
+    state,
+    user_code: userCode,
+    verification_uri: `${origin}/oauth/authorize?request=${encodeURIComponent(state)}`,
+    expires_in: WEB_AUTH_STATE_TTL,
+    interval: WEB_AUTH_POLL_INTERVAL,
+  });
+}
+
+// ── /oauth/authorize (consent page) ───────────────────────────────
+
+function readCookie(request: Request, name: string): string | null {
+  const header = request.headers.get("Cookie") ?? "";
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return null;
+}
+
+function cookieHeader(name: string, value: string, maxAge: number, sameSite: "Strict" | "Lax"): string {
+  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}`;
+}
+
+/** Load a request that can still be shown on the consent page, or null. */
+async function loadConsentableRequest(env: OAuthEnv, state: string | null): Promise<WebAuthStateRecord | null> {
+  if (!state) return null;
+  const record = await getWebAuthState(env.OAUTH_KV, state);
+  if (!record || record.status !== "pending" || nowSec() >= record.expires_at) return null;
+  // Requests created by the pre-consent flow carry no user_code and cannot be
+  // approved here; a request whose code was already accepted is single-use.
+  if (!record.user_code_hash || !record.code_challenge || record.browser_binding) return null;
+  return record;
+}
+
+/** Human-readable name of the client asking for access (draft CIMD §8.5). */
+function clientLabel(clientId: string, origin: string): string {
+  if (!isUrlClientId(clientId)) return "a registered MCP client";
+  try {
+    const url = new URL(clientId);
+    if (url.origin === origin && url.pathname === CLIENT_METADATA_PATH) return "the github-webhook-mcp bridge";
+    return url.host;
+  } catch {
+    return "an MCP client";
+  }
+}
+
+/**
+ * GET /oauth/authorize?request=<state> renders the consent page. The page asks
+ * for the user_code the user's own MCP client displays; only the browser that
+ * submits the right code is sent on to GitHub (see handleAuthorizeSubmit).
+ *
+ * The pre-consent form (`client_id` + client-chosen `state`) is no longer
+ * accepted: it is answered with a page asking the user to update the bridge.
+ */
+async function handleAuthorize(request: Request, env: OAuthEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const requestId = url.searchParams.get("request");
+
+  if (!requestId) {
+    return htmlResponse(
+      "Update required",
+      "This sign-in link comes from an MCP client that uses an older authorization flow, which this server no longer accepts. Update github-webhook-mcp and retry the tool call.",
+      400,
+    );
+  }
+
+  const record = await loadConsentableRequest(env, requestId);
+  if (!record) {
+    return htmlResponse(
+      "Authorization expired",
+      "This authorization request has expired, was already used, or was never initiated. Return to your MCP client and start a new login.",
+      400,
+    );
+  }
+
+  const formToken = randomToken(32);
+  return consentPage(record, url.origin, formToken, null, 200, [
+    cookieHeader(FORM_COOKIE, formToken, WEB_AUTH_STATE_TTL, "Strict"),
+  ]);
+}
+
+/**
+ * POST /oauth/authorize: the consent form submission. Cross-site submissions
+ * are refused (Origin / Sec-Fetch-Site plus a SameSite=Strict double-submit
+ * token), so a third-party page cannot submit a code on the user's behalf.
+ * A correct code binds this browser (cookie, hash kept on the record) and
+ * redirects to GitHub; the callback only completes for the bound browser.
+ */
+async function handleAuthorizeSubmit(request: Request, env: OAuthEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const originHeader = request.headers.get("Origin");
+  const fetchSite = request.headers.get("Sec-Fetch-Site");
+  const sameOrigin = originHeader !== null
+    ? originHeader === url.origin
+    : fetchSite === "same-origin";
+  if (!sameOrigin) {
+    return htmlResponse("Request refused", "The authorization form must be submitted from this site.", 403);
+  }
+
+  const form = await readForm(request);
+  const formToken = form.get("form_token") ?? "";
+  const cookieToken = readCookie(request, FORM_COOKIE) ?? "";
+  if (!formToken || !constantTimeEqual(formToken, cookieToken)) {
+    return htmlResponse(
+      "Request refused",
+      "The authorization form is missing or out of date. Reopen the link from your MCP client and try again.",
+      403,
+    );
+  }
+
+  const record = await loadConsentableRequest(env, form.get("request"));
+  if (!record) {
+    return htmlResponse(
+      "Authorization expired",
+      "This authorization request has expired, was already used, or was never initiated. Return to your MCP client and start a new login.",
+      400,
+    );
+  }
+
+  if (form.get("action") === "deny") {
+    record.status = "denied";
+    await putWebAuthState(env.OAUTH_KV, record);
+    return htmlResponse("Authorization denied", "No access was granted. You can close this window.", 200);
+  }
+
+  const submitted = normalizeUserCode(form.get("user_code") ?? "");
+  const submittedHash = await sha256Base64Url(submitted);
+  if (submitted.length !== USER_CODE_LENGTH || !constantTimeEqual(submittedHash, record.user_code_hash!)) {
+    record.user_code_attempts = (record.user_code_attempts ?? 0) + 1;
+    if (record.user_code_attempts >= USER_CODE_MAX_ATTEMPTS) {
+      record.status = "denied";
+      await putWebAuthState(env.OAUTH_KV, record);
+      return htmlResponse(
+        "Authorization cancelled",
+        "Too many incorrect codes. This request was cancelled; start a new login from your MCP client.",
+        400,
+      );
+    }
+    await putWebAuthState(env.OAUTH_KV, record);
+    return consentPage(record, url.origin, formToken, "That code does not match. Check the code your MCP client shows and try again.", 400, []);
+  }
+
+  const binding = randomToken(32);
+  record.browser_binding = await sha256Base64Url(binding);
+  await putWebAuthState(env.OAUTH_KV, record);
+
   const params = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID,
-    redirect_uri: redirectUri,
-    state,
+    // Always our own /oauth/callback, never the client's host (#195 RC2).
+    redirect_uri: `${url.origin}/oauth/callback`,
+    state: record.state,
   });
-  if (scope) params.set("scope", scope);
+  const headers = new Headers({
+    Location: `${GITHUB_AUTHORIZE_URL}?${params.toString()}`,
+    "Cache-Control": "no-store",
+  });
+  const remaining = Math.max(1, record.expires_at - nowSec());
+  // Lax: the cookie must accompany the top-level redirect back from GitHub.
+  headers.append("Set-Cookie", cookieHeader(BINDING_COOKIE, binding, remaining, "Lax"));
+  headers.append("Set-Cookie", cookieHeader(FORM_COOKIE, "", 0, "Strict"));
+  return new Response(null, { status: 303, headers });
+}
 
-  return Response.redirect(`${GITHUB_AUTHORIZE_URL}?${params.toString()}`, 302);
+function consentPage(
+  record: WebAuthStateRecord,
+  origin: string,
+  formToken: string,
+  error: string | null,
+  status: number,
+  setCookies: string[],
+): Response {
+  const host = new URL(origin).host;
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Authorize MCP client</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+             margin: 0; padding: 2rem; display: flex; align-items: center;
+             justify-content: center; min-height: 100vh; background: #f6f8fa; color: #24292f; }
+      main { max-width: 34rem; background: white; border-radius: 12px;
+             box-shadow: 0 1px 3px rgba(0,0,0,0.08); padding: 2rem; }
+      h1 { margin: 0 0 1rem; font-size: 1.4rem; }
+      p  { margin: 0 0 1rem; line-height: 1.6; color: #57606a; }
+      .warn { color: #9a6700; background: #fff8c5; padding: .75rem; border-radius: 6px; }
+      .err  { color: #cf222e; }
+      input[type=text] { font-size: 1.4rem; letter-spacing: .2rem; text-transform: uppercase;
+             padding: .5rem; width: 12rem; }
+      button { font-size: 1rem; padding: .5rem 1rem; margin-right: .5rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Authorize ${escapeHtml(clientLabel(record.client_id, origin))}</h1>
+      <p>Enter the code your MCP client is showing you now (in its tool response or log) to continue to GitHub sign-in for ${escapeHtml(host)}.</p>
+      <p class="warn">Only continue if you started this sign-in yourself on this computer. If someone sent you this link or a code, choose Cancel: approving would give them access to your webhook events.</p>
+      ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
+      <form method="post" action="/oauth/authorize">
+        <input type="hidden" name="request" value="${escapeHtml(record.state)}" />
+        <input type="hidden" name="form_token" value="${escapeHtml(formToken)}" />
+        <p><input type="text" name="user_code" autocomplete="off" autocapitalize="characters"
+             spellcheck="false" maxlength="16" placeholder="XXXX-XXXX" aria-label="Code" autofocus /></p>
+        <button type="submit" name="action" value="approve">Continue</button>
+        <button type="submit" name="action" value="deny">Cancel</button>
+      </form>
+    </main>
+  </body>
+</html>
+`;
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy":
+      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+  });
+  for (const c of setCookies) headers.append("Set-Cookie", c);
+  return new Response(html, { status, headers });
 }
 
 // ── /oauth/callback ───────────────────────────────────────────────
@@ -379,13 +647,30 @@ async function handleCallback(request: Request, env: OAuthEnv): Promise<Response
   }
 
   const record = await getWebAuthState(env.OAUTH_KV, state);
-  if (!record) {
+  if (!record || record.status !== "pending" || nowSec() >= record.expires_at) {
     return htmlResponse(
       "Authorization expired",
       "This authorization request has expired or was never initiated. Return to your MCP client and start a new login.",
       400,
     );
   }
+
+  // The callback completes only in the browser that entered this request's
+  // user_code on the consent page. A GitHub redirect that reaches the Worker
+  // any other way (a GitHub authorize link built without the consent page, or
+  // another browser) is refused before the code is exchanged, and the request
+  // is left untouched for its legitimate browser.
+  const binding = readCookie(request, BINDING_COOKIE);
+  if (!record.browser_binding || !binding ||
+      !constantTimeEqual(await sha256Base64Url(binding), record.browser_binding)) {
+    console.log("[oauth] callback refused: browser binding missing or mismatched");
+    return htmlResponse(
+      "Authorization not completed",
+      "This sign-in was not started from this browser. Open the link your MCP client shows, enter its code, and sign in from there.",
+      400,
+    );
+  }
+  const clearBinding = cookieHeader(BINDING_COOKIE, "", 0, "Lax");
 
   // User denied authorization on the GitHub consent screen.
   if (ghError === "access_denied" || !code) {
@@ -395,6 +680,7 @@ async function handleCallback(request: Request, env: OAuthEnv): Promise<Response
       "Authorization denied",
       "You declined to authorize the app. You can close this window.",
       200,
+      clearBinding,
     );
   }
 
@@ -469,10 +755,11 @@ async function handleCallback(request: Request, env: OAuthEnv): Promise<Response
     "Authorization complete",
     "You can close this window and return to your MCP client. The next tool call will succeed automatically.",
     200,
+    clearBinding,
   );
 }
 
-function htmlResponse(title: string, body: string, status: number): Response {
+function htmlResponse(title: string, body: string, status: number, setCookie?: string): Response {
   const html = `<!doctype html>
 <html lang="en">
   <head>
@@ -497,13 +784,15 @@ function htmlResponse(title: string, body: string, status: number): Response {
   </body>
 </html>
 `;
-  return new Response(html, {
-    status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-    },
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
   });
+  if (setCookie) headers.append("Set-Cookie", setCookie);
+  return new Response(html, { status, headers });
 }
 
 function escapeHtml(s: string): string {
@@ -560,6 +849,14 @@ async function handleTokenWebAuthPoll(
   const record = await getWebAuthState(env.OAUTH_KV, state);
   if (!record || record.client_id !== clientId) {
     return oauthError("expired_token", "state is invalid or expired", 400);
+  }
+
+  // PKCE (RFC 7636 S256): only the client that started the request can poll
+  // it, whoever else has seen the state. Checked before any status is revealed.
+  const verifier = form.get("code_verifier") ?? "";
+  if (!record.code_challenge || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) ||
+      !constantTimeEqual(await sha256Base64Url(verifier), record.code_challenge)) {
+    return oauthError("invalid_grant", "code_verifier does not match the request", 400);
   }
 
   const now = nowSec();

@@ -29,8 +29,9 @@ GitHub ──POST──▶ Cloudflare Worker ──▶ TenantRegistry DO
                   ├── /events (WebSocket/SSE)          /event
                   │    └── WebhookStore DO             /mark-processed
                   │
-                  ├── /oauth/authorize ──▶ github.com/login/oauth/authorize
-                  ├── /oauth/callback  ◀── github.com redirect_uri (Worker-hosted)
+                  ├── /oauth/web_authorization (PKCE challenge → state + user_code)
+                  ├── /oauth/authorize (consent: user_code → browser binding) ──▶ github.com/login/oauth/authorize
+                  ├── /oauth/callback  ◀── github.com redirect_uri (Worker-hosted, bound browser only)
                   ├── /oauth/token (web_authorization_poll, refresh_token)
                   │
                   └── /webhooks/github (POST)
@@ -41,8 +42,9 @@ GitHub ──POST──▶ Cloudflare Worker ──▶ TenantRegistry DO
                           │  stdio ← Claude Desktop/CLI  │
                           │  → proxy tool calls to /mcp  │
                           │  → WebSocket listener → channel │
+                          │  → start:   /oauth/web_authorization │
                           │  → browser: /oauth/authorize  │
-                          │  → poll:    /oauth/token      │
+                          │  → poll:    /oauth/token (+verifier) │
                           └─────────────────────────────┘
 ```
 
@@ -193,22 +195,24 @@ Worker は GitHub の web OAuth flow をホストする独自実装を備える�
 
 | ID | 要件 |
 |----|------|
-| F7.1 | `GET /.well-known/oauth-authorization-server` で RFC 8414 メタデータを返す（`issuer` / `authorization_endpoint` / `token_endpoint` / `registration_endpoint` / `client_id_metadata_document_supported=true` / `grant_types_supported=[urn:ietf:params:oauth:grant-type:web_authorization_poll, refresh_token]`） |
+| F7.1 | `GET /.well-known/oauth-authorization-server` で RFC 8414 メタデータを返す（`issuer` / `authorization_endpoint` / `web_authorization_endpoint` / `token_endpoint` / `registration_endpoint` / `client_id_metadata_document_supported=true` / `code_challenge_methods_supported=[S256]` / `grant_types_supported=[urn:ietf:params:oauth:grant-type:web_authorization_poll, refresh_token]`） |
 | F7.2 | `POST /oauth/register` で RFC 7591 dynamic client registration を行う（public client、secret 発行なし）。MCP 2026-07-28 では deprecated だが、CIMD 非対応のクライアントと既存の登録済み client のために残す（#254）。発行する client_id は base64url で `:` を含まないため、URL 形式の client_id と衝突しない |
-| F7.3 | `GET /oauth/authorize?client_id=<cid>&state=<state>[&scope=...]` で `web_auth_state:{state}` レコードを `pending` として作成し、`redirect_uri=https://<worker>/oauth/callback` を固定して `https://github.com/login/oauth/authorize` に 302 リダイレクトする |
-| F7.4 | `GET /oauth/callback?code=<gh_code>&state=<state>` で GitHub authorization code を confidential client として access token に交換し、`fetchGitHubProps()` で user profile + installations を取得、Worker 独自 bearer token pair を発行して `web_auth_state` を `approved` に遷移させる。ユーザにはタブを閉じるよう案内する HTML を返す |
-| F7.5 | `POST /oauth/token` で `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll` を処理する。`pending` → `400 authorization_pending`、`approved` → `200` で bearer pair を返し state レコードを消費、`denied` → `400 access_denied`、期限切れ → `400 expired_token`（RFC 8628 §3.5 のエラー形式を再利用） |
+| F7.3 | `POST /oauth/web_authorization`（form: `client_id`・`code_challenge`・`code_challenge_method=S256`）で認可要求を開始する。client を F7.13 で検査したうえで、Worker が `state`（256bit 乱数）と `user_code`（RFC 8628 §6.1 の 20 文字 alphabet で 8 文字、`XXXX-XXXX` 形式）を生成し、`web_auth_state:{state}` を `pending` で作成して `{state, user_code, verification_uri, expires_in=600, interval=2}` を返す。`verification_uri` は `https://<worker>/oauth/authorize?request=<state>` で、user_code を含まない（`verification_uri_complete` は返さない）。record には code_challenge と user_code の SHA-256 だけを保存する。S256 以外・challenge 欠落は `400 invalid_request` で state record を作らない。client が state を選ぶ従来形式（`GET /oauth/authorize?client_id=<cid>&state=<state>`）は受け付けず、ブリッジ更新を促す 400 の HTML を返して state record を作らない |
+| F7.4 | `GET /oauth/callback?code=<gh_code>&state=<state>` は、record が `pending` で、F7.17 で設定した browser-binding cookie の SHA-256 が record の値と一致するときだけ処理する。一致しなければ GitHub code を交換せず、record も変えずに 400 の HTML を返す（GitHub の `access_denied` も同じ検査の後で扱う）。一致したら GitHub authorization code を confidential client として access token に交換し、`fetchGitHubProps()` で user profile + installations を取得、Worker 独自 bearer token pair を発行して `web_auth_state` を `approved` に遷移させ、binding cookie を消す。ユーザにはタブを閉じるよう案内する HTML を返す |
+| F7.5 | `POST /oauth/token` で `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll` を処理する。`state`・`client_id`・`code_verifier` を要求し、client 一致の後、状態を返す前に `BASE64URL(SHA256(code_verifier))` が record の code_challenge と一致することを検査する（RFC 7636 S256。不一致・欠落は `400 invalid_grant`）。`pending` → `400 authorization_pending`、`approved` → `200` で bearer pair を返し state レコードを消費、`denied` → `400 access_denied`、期限切れ → `400 expired_token`（RFC 8628 §3.5 のエラー形式を再利用） |
 | F7.6 | `POST /oauth/token` で `grant_type=refresh_token` を処理し、access token と refresh token を rotate する（ブリッジ側 RC1 修正と組み合わせて desync を解消） |
 | F7.7 | 保護対象 API ルート（`/mcp`, `/events`）は `Authorization: Bearer <access_token>` ヘッダによる独自 token 検証 middleware で認可する |
-| F7.8 | KV schema は自前設計: `client:{client_id}` / `web_auth_state:{state}` / `token:{access_token}` / `refresh:{refresh_token}` / `grant:{grant_id}` / `cimd:{sha256(client_id URL)}`（検証済み Client ID Metadata Document の cache、F7.14）。device flow 時代の `device:` / `user_code:` キーは撤去 |
-| F7.9 | ローカルブリッジは authorize URL を platform 既定のブラウザで自動オープンする。Windows は `cmd /c start`、macOS は `open`、Linux は `xdg-open` を使う。オープン失敗は fatal にしない（stderr に警告を残し、URL は応答と stderr で伝える） |
-| F7.10 | ローカルブリッジは初回ツール呼び出しで web flow が完了していない場合、polling をバックグラウンドに維持したまま、authorize URL と残り有効秒数を本文に含む `isError: true` の構造化ツール応答を即座に返す。2 回目以降の同一ツール呼び出しは、承認完了なら通常処理、未完了なら同じ auth-required 応答を返す（ポーリングは 1 本に serialize） |
+| F7.8 | KV schema は自前設計: `client:{client_id}` / `web_auth_state:{state}`（`code_challenge`・`user_code_hash`・`user_code_attempts`・`browser_binding` を含む。user_code と binding 値そのものは保存しない） / `token:{access_token}` / `refresh:{refresh_token}` / `grant:{grant_id}` / `cimd:{sha256(client_id URL)}`（検証済み Client ID Metadata Document の cache、F7.14）。device flow 時代の `device:` / `user_code:` キーは撤去 |
+| F7.9 | ローカルブリッジは consent URL を platform 既定のブラウザで自動オープンする。shell を通さず、`new URL()` で正規化した `href` を 1 個の argv として渡す（Windows は `%SystemRoot%\System32\rundll32.exe url.dll,FileProtocolHandler <href>`、macOS は `open <href>`、Linux は `xdg-open <href>`）。http(s) 以外・userinfo 付き・解析不能な URL は起動しない。オープン失敗は fatal にしない（stderr に警告を残し、URL は応答と stderr で伝える） |
+| F7.10 | ローカルブリッジは初回ツール呼び出しで web flow が完了していない場合、polling をバックグラウンドに維持したまま、consent URL・user_code（URL とは別の行に置き、他人に渡さない注意を添える）・残り有効秒数を本文に含む `isError: true` の構造化ツール応答を即座に返す。user_code は stderr にも出す。2 回目以降の同一ツール呼び出しは、承認完了なら通常処理、未完了なら同じ auth-required 応答を返す（ポーリングは 1 本に serialize） |
 | F7.11 | ローカルブリッジは refresh の `invalid_grant` 後、共有 tokens file を直ちに再読込し、最大 1 秒の待機予算内で 50 ms 間隔に再読込する。この予算はファイル更新待ちの期限であり、既存の refresh 通信の所要時間上限は変更しない。新しい refresh_token の世代を見つけたら、有効な access token（期限なし、または期限まで 5 分超）があれば採用し、それ以外は refresh を最大 2 回試す。同じ世代は再試行しない。最初の refresh と回復処理は両 access-token 取得経路で単一のプロセス内 promise を共有し、成功・失敗の双方で解放する。更新なし・欠損・不正なファイル・本物の失効は有界に既存の全面認証／背景認証へ戻り、別種の refresh エラーでは再読込待機をしない。正常 refresh と有効なキャッシュには待機を追加しない。refresh のプロセス間 file lock は対象外（#258。#242 の過去原因の確定を意味しない）。web flow の共有は F7.12 に従う |
-| F7.12 | 同一 OS ユーザー・正規化した Worker URL・実体の認証保存ディレクトリを scope として、web flow はプロセス間で単一 owner が実行する。owner のみ discovery/client 選択（CIMD または DCR、F7.15）/state/browser/poll/token 保存を行い、waiter は同じ pending URL/期限を返し、scope と owner 世代が一致する新しい保存結果だけを完了として再読する。tool の phase 1 は最大 15 秒、承認窓は 600 秒を維持する。observer と refresh/recovery はこの調停を開始しない。調停 record は既存ユーザー認証領域内で制限した権限とし、OAuth token/client secret を複製しない。排他所有権は 127.0.0.1 の scope hash 由来の単一 port を OS が保持し、全 IPC を record 内のランダム capability で認証する。IPC は資格情報を返さず、未認証要求には URL/state/所有情報を返さない。owner 終了で OS が排他を解放し、期限切れは owner の中断と書込権の失効を伴う。破損 record は健全な owner が再発行し、owner 不在なら次 owner が置換する。古い owner は後続世代を削除・上書きしない。port 衝突/不明 listener/認証不能は有界に fail closed し、別 port で二重起動しない。loopback listen 禁止や hash-port 衝突では再試行可能な認証エラーとなる。既存の global token/client cache に issuer 分離を追加する契約ではなく、別接続先の既存 cache 問題・DCR 撤去・refresh 障害の原因は対象外（#257） |
-| F7.13 | Worker は `client_id` を 2 種類受け付ける。`:` を含まない値は F7.2 で発行した KV の client record で解決し、従来どおり grant の種類は検査しない。URL 形式（スキーム `:` で始まる）の値は Client ID Metadata Document（CIMD）として解決し、`/oauth/authorize`・web-auth poll・refresh の各入口で検査する。文書が対象の grant（authorize と poll は `urn:ietf:params:oauth:grant-type:web_authorization_poll`、refresh は `refresh_token`）を `grant_types` に宣言していなければ `400 unauthorized_client` を返す。`grant_types` が無い文書は RFC 7591 の既定 `authorization_code` とみなすので拒否される。解決・検証に失敗したら、理由にかかわらず `401 invalid_client` と同一の `error_description`（`Client ID Metadata Document could not be resolved or is invalid`）を返す。詳しい理由はログにだけ残す。任意の host・port を探る道具にさせないため。取得の上限を超えた呼び出しには `429`（`Retry-After: 60`）を返す（F7.14）。いずれの失敗でも state record は作らない |
+| F7.12 | 同一 OS ユーザー・正規化した Worker URL・実体の認証保存ディレクトリを scope として、web flow はプロセス間で単一 owner が実行する。owner のみ discovery/client 選択（CIMD または DCR、F7.15）/state/browser/poll/token 保存を行い、waiter は同じ pending URL/user_code/期限を返し、scope と owner 世代が一致する新しい保存結果だけを完了として再読する。tool の phase 1 は最大 15 秒、承認窓は 600 秒を維持する。observer と refresh/recovery はこの調停を開始しない。調停 record は既存ユーザー認証領域内で制限した権限とし、OAuth token/client secret を複製しない。排他所有権は 127.0.0.1 の scope hash 由来の単一 port を OS が保持し、全 IPC を record 内のランダム capability で認証する。IPC は資格情報（PKCE code_verifier を含む）を返さず、未認証要求には URL/user_code/state/所有情報を返さない。owner 終了で OS が排他を解放し、期限切れは owner の中断と書込権の失効を伴う。破損 record は健全な owner が再発行し、owner 不在なら次 owner が置換する。古い owner は後続世代を削除・上書きしない。port 衝突/不明 listener/認証不能は有界に fail closed し、別 port で二重起動しない。loopback listen 禁止や hash-port 衝突では再試行可能な認証エラーとなる。既存の global token/client cache に issuer 分離を追加する契約ではなく、別接続先の既存 cache 問題・DCR 撤去・refresh 障害の原因は対象外（#257） |
+| F7.13 | Worker は `client_id` を 2 種類受け付ける。`:` を含まない値は F7.2 で発行した KV の client record で解決し、従来どおり grant の種類は検査しない。URL 形式（スキーム `:` で始まる）の値は Client ID Metadata Document（CIMD）として解決し、`/oauth/web_authorization`・web-auth poll・refresh の各入口で検査する。文書が対象の grant（要求開始と poll は `urn:ietf:params:oauth:grant-type:web_authorization_poll`、refresh は `refresh_token`）を `grant_types` に宣言していなければ `400 unauthorized_client` を返す。`grant_types` が無い文書は RFC 7591 の既定 `authorization_code` とみなすので拒否される。解決・検証に失敗したら、理由にかかわらず `401 invalid_client` と同一の `error_description`（`Client ID Metadata Document could not be resolved or is invalid`）を返す。詳しい理由はログにだけ残す。任意の host・port を探る道具にさせないため。取得の上限を超えた呼び出しには `429`（`Retry-After: 60`）を返す（F7.14）。いずれの失敗でも state record は作らない |
 | F7.14 | URL 形式 client_id の取得と検証（draft-ietf-oauth-client-id-metadata-document-02、MCP 2026-07-28 client-registration）: client_id URL は https のみで、port は既定の 443 だけを受け付ける（`:443` の明示は可、それ以外の port は拒否）。userinfo・fragment・dot segment・空白/制御文字/バックスラッシュを含まず、path を持ち、2048 文字以下。host は DNS 名に限り、IP literal・単一ラベル・特殊用途名（`localhost` / `local` / `internal` / `home.arpa` / `invalid` / `test` / `example` / `onion` / `alt`）は拒否する。取得前に DNS-over-HTTPS（`cloudflare-dns.com`）で A/AAAA を引き、1 件でも特殊用途アドレス（RFC 6890 系の IPv4 範囲、IPv6 は 2000::/3 の global unicast 以外と、その中の特殊用途ブロック）なら取得しない。取得は redirect を追わない（3xx も含め 200 以外はエラー）、DNS 照会から本文の読み取りまで 5 秒で打ち切る、本文は 5120 バイトまで（Content-Length 宣言でも、実際の読み取り量でも超過を拒否）、Content-Type は `application/json` か `application/*+json`、UTF-8 の JSON object であること。文書の `client_id` は URL と単純な文字列比較で一致し、`client_name`（空でない文字列）と `redirect_uris`（文字列配列）を持つこと。`client_secret` / `client_secret_expires_at` は禁止、`token_endpoint_auth_method` は省略か `none` のみ（共有秘密方式も `private_key_jwt` も拒否）、`jwks` は公開鍵のみ。文書内の URL（`logo_uri` 等）は取得しない。検証済みの文書だけを KV に cache し、寿命は `Cache-Control` の `max-age` を 60〜3600 秒に丸めて使う（指定なしは 300 秒、`no-store` / `no-cache` は下限の 60 秒）。エラーと不正な文書は cache しない。外向きの取得（DoH 2 回 + 文書 1 回）を起こす解決は、呼び出し元 IP ごとに 1 分 10 回までに制限する（`rate-limit.ts` の既存の sliding window を使い、/mcp・/events とは別の枠）。数えるのは実際に外向きの通信が起きる場合だけで、Worker 自身の文書・cache 命中・URL 形式で拒否した client_id・DCR の client_id は数えない。失敗の短期 negative cache は入れない。draft §5.2 は「エラー応答を cache してはならない」「不正な文書を cache してはならない」と定めており、negative cache はまさにそれを cache することになる。文書を直したばかりのクライアントを negative TTL のあいだ締め出すことにもなる。しかも URL は攻撃者が選べるので、path や query を変えれば client_id 単位の cache は毎回外れ、濫用の抑止にもならない。上限は IP 単位の rate limit で掛ける。残るリスク: DNS 確認と取得のあいだの再解決（DNS rebinding）は Workers からは塞げない。rate limit は isolate ごとで全体では一貫しないため、多数の IP や isolate に分散した要求は防げない（WAF の rate limit 併用を推奨）。応答本文は一律だが、応答時間の差（timeout と即時失敗）は残る |
 | F7.15 | ローカルブリッジ（mcp-server / local-mcp、共通処理は `mcp-server/server/oauth-client.js`）は、メタデータが `client_id_metadata_document_supported: true` を示し、かつ `issuer` が https のとき、`<issuer の origin>/oauth/client-metadata.json` を client_id として使い、DCR を呼ばない。それ以外（広告なし、または `wrangler dev` などの http issuer）は従来どおり DCR に戻り、`oauth-client.json` を再利用・保存する。web flow で得た tokens には発行先の `client_id` を保存し、refresh はその client_id を送る。`client_id` を持たない #254 以前の tokens file は `oauth-client.json` の DCR client_id で refresh する（既存の grant は DCR client に紐づくため）。CIMD を使った場合も `oauth-client.json` は書き換えない。Worker を CIMD 非対応版へ戻すと CIMD client の refresh は `invalid_client` になり、既存の経路どおり web flow（DCR）へ戻る |
 | F7.16 | ブリッジ用の Client ID Metadata Document は Worker 自身が `GET /oauth/client-metadata.json` で配信する（`client_id` = その URL、`client_name`、`redirect_uris=[]`、`grant_types=[web_authorization_poll, refresh_token]`、`response_types=[]`、`token_endpoint_auth_method=none`、`Cache-Control: public, max-age=3600`）。Worker は自分の origin と一致するこの client_id を、ネットワーク取得せずにローカルで解決し、F7.14 と同じ検証関数を通す（draft §5 が認める「取得以外の手段による関連付け」） |
+| F7.17 | `GET /oauth/authorize?request=<state>` は同意画面を返す。画面は要求元 client（自 Worker の CIMD は bridge 名、他の URL client_id は host、DCR は汎用表示）、「自分の MCP client がいま表示しているコードを入力する。誰かから送られたリンクやコードなら Cancel する」旨の警告、user_code 入力欄を持ち、`SameSite=Strict` の form cookie と同じ値の hidden field（二重送信 token）を発行する。`POST /oauth/authorize` は `Origin` が Worker origin と一致すること（`Origin` が無ければ `Sec-Fetch-Site: same-origin`）と form token の一致を要求し、満たさなければ 403 で何も設定しない。user_code は大文字化と英字以外の除去で正規化して定数時間比較する。不一致は record ごとに数え、5 回目で `denied` にする。一致したら 256bit の browser-binding 値を `__Host-` cookie（`Secure; HttpOnly; SameSite=Lax`、要求の残り有効秒）に設定し、その SHA-256 を record に保存して、`redirect_uri=https://<worker>/oauth/callback` を固定した GitHub authorize URL へ 303 する。binding 済み・期限切れ・`pending` 以外の要求は同意画面に出さない（user_code は 1 回限り）。Cancel は `denied`。同意画面と結果画面は `Content-Security-Policy`（`frame-ancestors 'none'`、form-action は自 origin と `https://github.com`）・`X-Frame-Options: DENY`・`Cache-Control: no-store`・`Referrer-Policy: no-referrer` を付ける |
+| F7.18 | ローカルブリッジは discovery の `authorization_endpoint` / `web_authorization_endpoint` / `token_endpoint` / `registration_endpoint` と、F7.3 応答の `verification_uri` を、`WEBHOOK_WORKER_URL` と同一 origin の http(s) URL（userinfo なし）に限る。外れたら browser 起動・登録・開始・poll・refresh のいずれも行わずに失敗する。使うのは正規化した `href`。`issuer` は接続先にしないので対象外（F7.15 の CIMD client_id の命名にだけ使う）。poll と refresh は redirect を追わない。`code_verifier` は開始したプロセスの外に出さない（IPC・tokens file・ログに載せない）。`web_authorization_endpoint` を広告しない旧 Worker には従来形式（client 生成の state で `authorization_endpoint` を開く、同一 origin 検査は適用）で要求し、stderr に Worker 更新を促す警告を出す |
 
 **Dynamic Client Registration の位置づけ（#249 で確認、#254 で CIMD を追加）:**
 
@@ -223,7 +227,16 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 - Worker が配信する（採用）: 追加の配信基盤もデプロイ手順も要らない。self-host の Worker でも origin から client_id が決まるので、そのまま動く。Worker は自分の文書をローカルで解決するので、ログインのたびに外部ホストや自分自身へ取得しに行かない（自己取得のループも、外部ホストの障害でログインが止まることもない）。文書の内容は Worker のコードと同じ版で更新される。欠点は client_id が Worker ごとに変わり、認可サーバをまたいで持ち運べないこと。ただしブリッジは `WEBHOOK_WORKER_URL` の 1 台にしか接続しないので、この欠点は実害にならない。
 - リポジトリ / GitHub Pages で配信する（不採用）: client_id を全 Worker で共通にできるが、Pages の有効化という人手の外部設定が要る。self-host の Worker も含め、すべてのログインが Pages の可用性に依存する。`raw.githubusercontent.com` は `text/plain` で返るため、F7.14 の Content-Type 検査を通らない。
 
-範囲外（#254）: 標準の OAuth クライアント向け authorization_code / PKCE。CIMD を足しても、この Worker の認可エンドポイントが扱うのは web-auth poll grant だけで、`authorization_code` しか宣言しない CIMD クライアントは F7.13 で拒否される。したがって標準クライアントへの対応は済んでいない。Worker は GitHub の画面へ直接 redirect し、自前の同意画面を持たないので、draft §8.5 の「client_id の host 名を利用者に表示する」も満たしていない。DCR で誰でも client を登録できる現状と比べて、新しいリスクは増えない。
+範囲外（#254）: 標準の OAuth クライアント向け authorization_code。CIMD を足しても、この Worker の認可エンドポイントが扱うのは web-auth poll grant だけで、`authorization_code` しか宣言しない CIMD クライアントは F7.13 で拒否される。したがって標準クライアントへの対応は済んでいない。同意画面（F7.17）は client_id の host を表示する（draft §8.5）。
+
+**認可要求の束縛（F7.3〜F7.5・F7.17・F7.18）:** 認可要求は、開始した client（PKCE の code_verifier）と、その client が表示した user_code を入力したブラウザ（browser-binding cookie）の両方に結び付く。state を知るだけでは poll で token を受け取れず、同意画面を経ない GitHub からの戻りは callback で拒否される。比較した案と判断:
+
+- user_code + 同意画面 + browser binding + PKCE（採用）: 既存の Worker-hosted callback（#195 RC2 の解消）と polling をそのまま使える。ブラウザが MCP client と別の端末でも動く。
+- loopback redirect + PKCE（不採用）: 最終的な受け取りを開始端末に限れる点でより強いが、ブラウザと client が同じ端末にあることを要し、#195 で外した localhost 受け口を戻すことになる。
+
+残るリスク: 攻撃者が自分で開始した要求の consent URL と user_code を一緒に渡し、利用者がそのコードを自分で入力した場合は防げない（RFC 8628 §5.4 と同じ性質）。同意画面の警告で抑止する。
+
+互換性: `/oauth/authorize?client_id=&state=` の従来形式は Worker で受け付けない。Worker を先に更新すると、旧ブリッジは新規の sign-in ができない（ブラウザに更新を促す画面が出る）。保存済み token の利用と refresh、既存 grant は影響を受けない。新ブリッジは新旧どちらの Worker でも sign-in できる（F7.18）ので、ブリッジ → Worker の順に更新する。
 
 該当しないもの: Roots / Sampling / Logging / `includeContext`（未使用）、HTTP+SSE トランスポート（Streamable HTTP のみを提供しているため未露出）。
 
@@ -246,6 +259,7 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 | N1.6 | Per-IP rate limit はインメモリ sliding window で Worker isolate 内に実装する（rate-limit.ts） |
 | N1.7 | Per-tenant quota は TenantRegistry DO で atomic check-and-increment により管理し、単一テナントの無制限ストレージ消費を防止する |
 | N1.8 | Cloudflare WAF カスタムルールによる外部 IP ブロックを推奨する（Worker 到達前にブロックし CPU 課金を削減） |
+| N1.9 | OAuth の認可要求は開始した client と user_code を入力したブラウザに束縛する（F7.3〜F7.5・F7.17）。ローカルブリッジは Worker 由来の URL を同一 origin に限り（F7.18）、shell を通さずにブラウザを起動する（F7.9） |
 
 ### N2. 構成
 
@@ -394,7 +408,7 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 | `worker/src/retired-do.ts` | 退役した WebhookMcpAgent クラス（過去 migration 制約のためだけに残す） |
 | `worker/src/store.ts` | WebhookStore DO（SQLite + SSE、テナント別インスタンス） |
 | `worker/src/tenant.ts` | TenantRegistry DO（installation-account マッピング、クォータ管理） |
-| `worker/src/oauth.ts` | Worker-hosted web OAuth 自前実装（metadata / client-metadata 文書 / register / authorize / callback / token / 独自 token 検証 middleware） |
+| `worker/src/oauth.ts` | Worker-hosted web OAuth 自前実装（metadata / client-metadata 文書 / register / 認可要求の開始 / 同意画面 / callback / token / 独自 token 検証 middleware） |
 | `worker/src/client-metadata.ts` | Client ID Metadata Document の URL 検証・SSRF 対策付き取得・文書検証・ブリッジ用文書（F7.13〜F7.16） |
 | `worker/src/oauth-store.ts` | OAuth KV schema helper（client / web_auth_state / token / refresh / grant / cimd cache レコード操作） |
 | `worker/wrangler.toml` | Worker デプロイ設定 |
@@ -403,5 +417,6 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 | `local-mcp/src/index.ts` | ローカルブリッジ（TypeScript、開発用） |
 | `mcp-server/server/index.js` | ローカルブリッジ（JS、.mcpb 配布用） |
 | `mcp-server/server/oauth-client.js` | ブリッジの OAuth client 選択（CIMD 優先・DCR fallback・refresh 用 client_id、両ブリッジ共通） |
+| `mcp-server/server/web-auth-security.js` | ブリッジの discovery endpoint の同一 origin 検査・認可要求の開始（PKCE / user_code）・shell を使わないブラウザ起動（両ブリッジ共通、F7.9・F7.18） |
 | `mcp-server/manifest.json` | MCPB マニフェスト |
 | `mcp-server/package.json` | npm パッケージ定義 |

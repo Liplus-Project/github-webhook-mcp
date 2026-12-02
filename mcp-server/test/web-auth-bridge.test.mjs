@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -15,7 +16,7 @@ async function until(check, ms = 8000) {
   while (!await check()) { assert.ok(Date.now() < deadline, "bridge fixture timed out"); await wait(25); }
 }
 
-async function fixture(t, twin, { slow = false, cimd = false } = {}) {
+async function fixture(t, twin, { slow = false, cimd = false, bound = false, foreignEndpoint = null } = {}) {
   const home = await mkdtemp(join(tmpdir(), "web-auth-bridge-"));
   const tokenDir = join(home, ".github-webhook-mcp");
   await mkdir(tokenDir);
@@ -25,13 +26,13 @@ async function fixture(t, twin, { slow = false, cimd = false } = {}) {
   await writeFile(preload, `const os=require('node:os'), cp=require('node:child_process'), fs=require('node:fs');
 const spawn=cp.spawn;
 os.homedir=()=>${JSON.stringify(home)};
-cp.spawn=(command,args)=>{ if(['esbuild','esbuild.exe'].includes(require('node:path').basename(command))) return spawn(command,args);
-fs.appendFileSync(${JSON.stringify(browserFile)}, JSON.stringify({pid:process.pid,command,args})+'\\n');
+cp.spawn=(command,args,options)=>{ if(['esbuild','esbuild.exe'].includes(require('node:path').basename(command))) return spawn(command,args);
+fs.appendFileSync(${JSON.stringify(browserFile)}, JSON.stringify({pid:process.pid,command,args,shell:Boolean(options&&options.shell)})+'\\n');
 const child=new(require('node:events').EventEmitter)(); child.unref=()=>{}; return child; };
 const fetch=globalThis.fetch;
 globalThis.fetch=(input,init)=>{ if(new URL(new Request(input,init).url).hostname!=='127.0.0.1') throw new Error('non-fixture network forbidden'); return fetch(input,init); };
 require('node:module').syncBuiltinESMExports();`);
-  const state = { discovery: 0, registration: 0, polls: [], refreshes: [], approve: false, malformed: false, started: Date.now() };
+  const state = { discovery: 0, registration: 0, polls: [], refreshes: [], starts: [], approve: false, malformed: false, started: Date.now() };
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -41,9 +42,18 @@ require('node:module').syncBuiltinESMExports();`);
       if (slow) { while (!res.destroyed) await wait(20); return; }
       res.end(JSON.stringify({ authorization_endpoint: `${workerUrl}/authorize`,
         token_endpoint: `${workerUrl}/oauth/token`, registration_endpoint: `${workerUrl}/register`,
+        ...(bound ? { web_authorization_endpoint: `${workerUrl}/oauth/web_authorization` } : {}),
+        ...(foreignEndpoint ?? {}),
         // The issuer is never fetched by the bridge; it only names the https
         // origin the Worker serves the bridge's metadata document from.
         ...(cimd ? { issuer: "https://worker.example", client_id_metadata_document_supported: true } : {}) }));
+    } else if (req.url === "/oauth/web_authorization") {
+      const params = new URLSearchParams(body);
+      state.starts.push({ client_id: params.get("client_id"), code_challenge: params.get("code_challenge"),
+        method: params.get("code_challenge_method"), code_verifier: params.get("code_verifier") });
+      const id = `synthetic-request-${state.starts.length}-${"x".repeat(20)}`;
+      res.end(JSON.stringify({ state: id, user_code: "BCDF-GHJK",
+        verification_uri: `${workerUrl}/oauth/authorize?request=${id}`, expires_in: 600, interval: 2 }));
     } else if (req.url === "/register") {
       state.registration++;
       res.end(JSON.stringify({ client_id: "synthetic-client", grant_types: [
@@ -55,7 +65,8 @@ require('node:module').syncBuiltinESMExports();`);
         res.end(JSON.stringify({ access_token: "synthetic-bridge-access", refresh_token: "synthetic-bridge-refresh", expires_in: 3600 }));
         return;
       }
-      state.polls.push({ grant: params.get("grant_type"), state: params.get("state"), client_id: params.get("client_id") });
+      state.polls.push({ grant: params.get("grant_type"), state: params.get("state"), client_id: params.get("client_id"),
+        code_verifier: params.get("code_verifier") });
       if (state.malformed) { res.end("{}"); return; }
       if (!state.approve) { res.writeHead(400).end(JSON.stringify({ error: "authorization_pending" })); return; }
       res.end(JSON.stringify({ access_token: "synthetic-bridge-access", refresh_token: "synthetic-bridge-refresh", expires_in: 3600 }));
@@ -197,6 +208,58 @@ for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [fals
       assert.equal((await readJson(f.tokenFile)).client_id, expected);
       assert.equal(f.state.registration, 0);
       assert.equal((await f.browsers()).length, 0);
+    });
+  }
+}
+
+for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [false]) {
+  const label = twin ? "development twin" : "published bridge";
+  test(`${label}: bound flow shows the user_code, opens the consent URL without a shell and polls with the PKCE verifier`, async (t) => {
+    const f = await fixture(t, twin, { bound: true });
+    const call = await f.bridge();
+    const pending = await call();
+    assert.equal(pending.isError, true);
+    const text = pending.content[0].text;
+    const url = new URL(text.match(/Open this URL in your browser: (\S+)/)[1]);
+    assert.equal(url.pathname, "/oauth/authorize");
+    assert.match(url.searchParams.get("request"), /^synthetic-request-1-/);
+    assert.match(text, /enter: BCDF-GHJK/);
+    assert.ok(!url.href.includes("BCDF"), "the code is never part of the URL");
+
+    assert.equal(f.state.starts.length, 1);
+    const start = f.state.starts[0];
+    assert.equal(start.method, "S256");
+    assert.match(start.code_challenge, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(start.code_verifier, null, "the verifier is not sent at start");
+
+    const browsers = (await f.browsers()).map((line) => JSON.parse(line));
+    assert.equal(browsers.length, 1);
+    assert.equal(browsers[0].shell, false);
+    assert.equal(browsers[0].args.at(-1), url.href);
+
+    await until(() => f.state.polls.length > 0);
+    const poll = f.state.polls[0];
+    assert.equal(poll.state, url.searchParams.get("request"));
+    assert.equal(createHash("sha256").update(poll.code_verifier).digest("base64url"), start.code_challenge);
+    f.state.approve = true;
+    await until(async () => (await readJson(f.tokenFile))?.web_auth);
+    assert.ok(!(await call()).isError);
+  });
+
+  for (const [field, value] of [
+    ["authorization_endpoint", "https://attacker.example/authorize"],
+    ["web_authorization_endpoint", "https://attacker.example/oauth/web_authorization"],
+    ["token_endpoint", 'https://attacker.example/"&calc&"'],
+  ]) {
+    test(`${label}: a foreign ${field} in discovery is refused before any browser launch`, async (t) => {
+      const f = await fixture(t, twin, { bound: true, foreignEndpoint: { [field]: value } });
+      const call = await f.bridge();
+      const result = await call();
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /not on the Worker origin/);
+      assert.equal((await f.browsers()).length, 0);
+      assert.equal(f.state.starts.length, 0);
+      assert.equal(f.state.polls.length, 0);
     });
   }
 }

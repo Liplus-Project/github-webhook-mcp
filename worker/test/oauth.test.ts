@@ -1,16 +1,20 @@
 /**
  * Integration tests for the Worker-hosted web OAuth implementation (v0.11.1).
  *
- * v0.11.1 replaces the device-authorization-grant iteration with a Worker-
- * hosted web OAuth flow: the bridge opens `/oauth/authorize?state=<state>` in
- * a browser, the Worker is the redirect_uri target (`/oauth/callback`), and
- * the bridge polls `/oauth/token` with `grant_type=…web_authorization_poll`
- * against the same state.
+ * The bridge starts a request at `/oauth/web_authorization` (PKCE challenge in,
+ * Worker-generated state + user_code out), the user enters the user_code on the
+ * consent page (`/oauth/authorize`), which binds that browser by cookie and
+ * redirects to GitHub; the Worker is the redirect_uri target (`/oauth/callback`)
+ * and completes only for the bound browser; the bridge polls `/oauth/token`
+ * with `grant_type=…web_authorization_poll` and its code_verifier.
  *
  * Scenarios covered deterministically in CI:
  *   - metadata advertises authorization_code + refresh_token
  *   - dynamic client registration issues a public client
- *   - authorize redirects to GitHub with redirect_uri pinned to the Worker
+ *   - consent (correct user_code, same-origin form) redirects to GitHub with
+ *     redirect_uri pinned to the Worker; legacy client-chosen-state links,
+ *     cross-site submissions, wrong codes, unbound callbacks and wrong PKCE
+ *     verifiers are refused
  *   - polling returns authorization_pending while state is pending
  *   - callback → pending poll turns into an approved token pair on next poll
  *   - refresh_token rotation invalidates the previous token pair
@@ -27,10 +31,12 @@
  */
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   authenticateApiRequest,
   handleOAuthRequest,
+  USER_CODE_MAX_ATTEMPTS,
   WEB_AUTH_POLL_GRANT,
 } from "../src/oauth.js";
 import type { OAuthEnv } from "../src/oauth.js";
@@ -132,18 +138,118 @@ async function registerClient(env: OAuthEnv): Promise<string> {
   return body.client_id;
 }
 
-/**
- * Drive an authorize → callback → poll sequence end-to-end, stubbing GitHub's
- * web OAuth endpoints. Returns the issued access / refresh token pair.
- */
-async function onboardUser(
+const WORKER = "https://worker.example.com";
+
+function pkcePair(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
+
+/** POST /oauth/web_authorization; returns the raw response. */
+async function startRequest(
   env: OAuthEnv,
   clientId: string,
-  state: string,
-  user: { id: number; login: string },
-  installations: number[],
-): Promise<{ access_token: string; refresh_token: string }> {
-  // Stub GitHub's token exchange + user profile fetch.
+  opts: { challenge?: string; method?: string; headers?: Record<string, string> } = {},
+): Promise<Response> {
+  const body: Record<string, string> = { client_id: clientId };
+  if (opts.challenge !== undefined) body.code_challenge = opts.challenge;
+  body.code_challenge_method = opts.method ?? "S256";
+  const req = new Request(`${WORKER}/oauth/web_authorization`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(opts.headers ?? {}) },
+    body: new URLSearchParams(body).toString(),
+  });
+  const res = await handleOAuthRequest(req, env);
+  assert.ok(res, "web_authorization must return a response");
+  return res;
+}
+
+interface Started {
+  state: string;
+  user_code: string;
+  verification_uri: string;
+  verifier: string;
+}
+
+async function startAuth(env: OAuthEnv, clientId: string, headers?: Record<string, string>): Promise<Started> {
+  const { verifier, challenge } = pkcePair();
+  const res = await startRequest(env, clientId, { challenge, headers });
+  assert.equal(res.status, 200);
+  const body = await res.json() as Omit<Started, "verifier">;
+  return { ...body, verifier };
+}
+
+function cookieValue(res: Response, name: string): string | null {
+  for (const c of res.headers.getSetCookie()) {
+    const [pair] = c.split(";");
+    const idx = pair.indexOf("=");
+    if (pair.slice(0, idx) === name) return pair.slice(idx + 1);
+  }
+  return null;
+}
+
+/** GET the consent page; returns the form token (cookie == hidden field). */
+async function openConsent(env: OAuthEnv, started: Started): Promise<string> {
+  const res = await handleOAuthRequest(new Request(started.verification_uri), env);
+  assert.ok(res);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const token = cookieValue(res, "__Host-gwm_form");
+  assert.ok(token, "consent page sets the form cookie");
+  assert.ok(html.includes(`name="form_token" value="${token}"`), "form carries the same token");
+  assert.ok(!html.includes(started.user_code), "the consent page never shows the user_code");
+  return token;
+}
+
+function submitConsent(
+  env: OAuthEnv,
+  started: Started,
+  formToken: string,
+  opts: { code?: string; action?: string; origin?: string | null; cookieToken?: string; secFetchSite?: string } = {},
+) {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    Cookie: `__Host-gwm_form=${opts.cookieToken ?? formToken}`,
+  };
+  if (opts.origin !== null) headers.Origin = opts.origin ?? WORKER;
+  if (opts.secFetchSite) headers["Sec-Fetch-Site"] = opts.secFetchSite;
+  return handleOAuthRequest(new Request(`${WORKER}/oauth/authorize`, {
+    method: "POST",
+    headers,
+    body: new URLSearchParams({
+      request: started.state,
+      form_token: formToken,
+      user_code: opts.code ?? started.user_code,
+      action: opts.action ?? "approve",
+    }).toString(),
+  }), env);
+}
+
+/** Consent with the right code; returns the binding cookie and GitHub URL. */
+async function consentWithCode(env: OAuthEnv, started: Started): Promise<{ binding: string; location: string }> {
+  const formToken = await openConsent(env, started);
+  const res = await submitConsent(env, started, formToken);
+  assert.ok(res);
+  assert.equal(res.status, 303);
+  const binding = cookieValue(res, "__Host-gwm_auth");
+  assert.ok(binding, "a correct code binds the browser");
+  return { binding, location: res.headers.get("Location") ?? "" };
+}
+
+function callback(env: OAuthEnv, query: string, binding?: string) {
+  return handleOAuthRequest(new Request(`${WORKER}/oauth/callback?${query}`, {
+    headers: binding ? { Cookie: `__Host-gwm_auth=${binding}` } : {},
+  }), env);
+}
+
+function poll(env: OAuthEnv, clientId: string, state: string, verifier?: string) {
+  const body: Record<string, string> = { grant_type: WEB_AUTH_POLL_GRANT, state, client_id: clientId };
+  if (verifier !== undefined) body.code_verifier = verifier;
+  return handleOAuthRequest(formRequest(`${WORKER}/oauth/token`, body), env);
+}
+
+function stubGitHub(user: { id: number; login: string }, installations: number[]) {
   fetchHandler = async (req) => {
     if (req.url === "https://github.com/login/oauth/access_token") {
       return new Response(
@@ -173,37 +279,30 @@ async function onboardUser(
     }
     throw new Error(`Unexpected upstream fetch: ${req.url}`);
   };
+}
 
-  // /oauth/authorize issues the pending state record and 302s to GitHub.
-  const authRes = await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(state)}`,
-    ),
-    env,
-  );
-  assert.ok(authRes, "authorize must return a response");
-  assert.equal(authRes.status, 302);
+/**
+ * Drive a start → consent → callback → poll sequence end-to-end, stubbing
+ * GitHub's web OAuth endpoints. Returns the issued token pair and the request.
+ */
+async function onboardUser(
+  env: OAuthEnv,
+  clientId: string,
+  user: { id: number; login: string },
+  installations: number[],
+): Promise<{ access_token: string; refresh_token: string; started: Started }> {
+  stubGitHub(user, installations);
+  const started = await startAuth(env, clientId);
+  const { binding } = await consentWithCode(env, started);
 
-  // Simulate GitHub redirecting back to the Worker's callback with a code.
-  const cbRes = await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/callback?code=dummy-code&state=${encodeURIComponent(state)}`,
-    ),
-    env,
-  );
+  // GitHub redirects back to the Worker's callback in the same browser.
+  const cbRes = await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`, binding);
   assert.ok(cbRes);
   assert.equal(cbRes.status, 200);
   assert.match(cbRes.headers.get("Content-Type") ?? "", /text\/html/);
 
   // Poll consumes the approved state and returns the token pair.
-  const pollRes = await handleOAuthRequest(
-    formRequest("https://worker.example.com/oauth/token", {
-      grant_type: WEB_AUTH_POLL_GRANT,
-      state,
-      client_id: clientId,
-    }),
-    env,
-  );
+  const pollRes = await poll(env, clientId, started.state, started.verifier);
   assert.ok(pollRes);
   assert.equal(pollRes.status, 200);
   const tokens = await pollRes.json() as {
@@ -215,12 +314,12 @@ async function onboardUser(
   assert.equal(tokens.token_type, "Bearer");
   assert.ok(tokens.access_token);
   assert.ok(tokens.refresh_token);
-  return { access_token: tokens.access_token, refresh_token: tokens.refresh_token };
+  return { access_token: tokens.access_token, refresh_token: tokens.refresh_token, started };
 }
 
 // ── Metadata (RFC 8414) ──────────────────────────────────────────────
 
-test("metadata advertises authorization_endpoint + web-auth poll + refresh_token", async () => {
+test("metadata advertises authorization_endpoint + web_authorization_endpoint + web-auth poll + refresh_token", async () => {
   const env = makeEnv();
   const res = await handleOAuthRequest(
     new Request("https://worker.example.com/.well-known/oauth-authorization-server"),
@@ -229,11 +328,15 @@ test("metadata advertises authorization_endpoint + web-auth poll + refresh_token
   assert.ok(res);
   const meta = await res.json() as {
     authorization_endpoint: string;
+    web_authorization_endpoint: string;
     token_endpoint: string;
     grant_types_supported: string[];
+    code_challenge_methods_supported: string[];
   };
   assert.ok(meta.authorization_endpoint.endsWith("/oauth/authorize"));
+  assert.equal(meta.web_authorization_endpoint, `${WORKER}/oauth/web_authorization`);
   assert.ok(meta.token_endpoint.endsWith("/oauth/token"));
+  assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(meta.grant_types_supported.sort(), [
     "refresh_token",
     WEB_AUTH_POLL_GRANT,
@@ -248,87 +351,249 @@ test("POST /oauth/register issues a public client (no secret)", async () => {
   assert.match(clientId, /^[A-Za-z0-9_-]+$/);
 });
 
-// ── Authorize redirect pins redirect_uri to the Worker (RC2 fix) ─────
+// ── Request start ────────────────────────────────────────────────────
 
-test("GET /oauth/authorize redirects to GitHub with Worker-pinned redirect_uri", async () => {
+test("web_authorization issues a Worker-chosen state and a user_code that is not in any URL", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  assert.match(started.state, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(started.user_code, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
+  const uri = new URL(started.verification_uri);
+  assert.equal(uri.origin, WORKER);
+  assert.equal(uri.pathname, "/oauth/authorize");
+  assert.equal(uri.searchParams.get("request"), started.state);
+  assert.ok(!started.verification_uri.includes(started.user_code.replace("-", "")));
+  assert.ok(!started.verification_uri.includes(started.user_code));
+  const kv = env.OAUTH_KV as unknown as MockKV;
+  assert.ok(!kv.raw(`web_auth_state:${started.state}`)!.includes(started.user_code), "only a hash of the code is stored");
+});
 
-  const state = "state-worker-redirect-check";
-  const res = await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(state)}&scope=read:user`,
-    ),
-    env,
-  );
-  assert.ok(res);
-  assert.equal(res.status, 302);
+test("web_authorization requires an S256 code_challenge", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const { challenge } = pkcePair();
+  for (const opts of [{}, { challenge, method: "plain" }, { challenge: "short" }]) {
+    const res = await startRequest(env, clientId, opts);
+    assert.equal(res.status, 400, JSON.stringify(opts));
+    assert.equal((await res.json() as { error: string }).error, "invalid_request");
+  }
+  const kv = env.OAUTH_KV as unknown as MockKV;
+  assert.ok(!kv.list().some((k) => k.startsWith("web_auth_state:")), "no state is issued");
+});
 
-  const location = res.headers.get("Location") ?? "";
+// ── Consent page + GitHub redirect (RC2 redirect_uri pin kept) ───────
+
+test("correct user_code on the consent page redirects to GitHub with Worker-pinned redirect_uri", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  const { location } = await consentWithCode(env, started);
+
   assert.ok(
     location.startsWith("https://github.com/login/oauth/authorize"),
-    "authorize must redirect to GitHub's web OAuth",
+    "consent must redirect to GitHub's web OAuth",
   );
   const target = new URL(location);
   // RC2 fix: redirect_uri is pinned to the Worker, never to the client's host.
-  assert.equal(
-    target.searchParams.get("redirect_uri"),
-    "https://worker.example.com/oauth/callback",
-  );
-  assert.equal(target.searchParams.get("state"), state);
+  assert.equal(target.searchParams.get("redirect_uri"), "https://worker.example.com/oauth/callback");
+  assert.equal(target.searchParams.get("state"), started.state);
   assert.equal(target.searchParams.get("client_id"), "test-github-client-id");
+  assert.equal(target.searchParams.get("scope"), null);
 });
 
-test("GET /oauth/authorize rejects missing state", async () => {
+test("user_code is accepted case-insensitively and without the dash", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  const formToken = await openConsent(env, started);
+  const res = await submitConsent(env, started, formToken, { code: ` ${started.user_code.replace("-", "").toLowerCase()} ` });
+  assert.equal(res!.status, 303);
+});
+
+test("consent page sends anti-framing headers", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  const res = await handleOAuthRequest(new Request(started.verification_uri), env);
+  assert.equal(res!.headers.get("X-Frame-Options"), "DENY");
+  assert.match(res!.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
+  assert.equal(res!.headers.get("Cache-Control"), "no-store");
+});
+
+test("legacy authorize links with a client-chosen state are refused and create no state", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
   const res = await handleOAuthRequest(
-    new Request(`https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}`),
+    new Request(`${WORKER}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=state-legacy-flow`),
     env,
   );
   assert.ok(res);
   assert.equal(res.status, 400);
+  assert.match(await res.text(), /Update github-webhook-mcp/);
+  assert.equal(res.headers.get("Location"), null);
+  const kv = env.OAUTH_KV as unknown as MockKV;
+  assert.ok(!kv.list().some((k) => k.startsWith("web_auth_state:")));
 });
 
-// ── Polling: pending state ───────────────────────────────────────────
+test("consent page for an unknown request is an error page without a form", async () => {
+  const env = makeEnv();
+  const res = await handleOAuthRequest(new Request(`${WORKER}/oauth/authorize?request=nope-not-a-request`), env);
+  assert.equal(res!.status, 400);
+  assert.ok(!(await res!.text()).includes("<form"));
+});
+
+test("cross-site consent submissions are refused", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  const formToken = await openConsent(env, started);
+
+  const crossOrigin = await submitConsent(env, started, formToken, { origin: "https://attacker.example" });
+  assert.equal(crossOrigin!.status, 403);
+  const noOriginCrossSite = await submitConsent(env, started, formToken, { origin: null, secFetchSite: "cross-site" });
+  assert.equal(noOriginCrossSite!.status, 403);
+  const noOriginNoFetchMeta = await submitConsent(env, started, formToken, { origin: null });
+  assert.equal(noOriginNoFetchMeta!.status, 403);
+  const wrongCookie = await submitConsent(env, started, formToken, { cookieToken: "different-token" });
+  assert.equal(wrongCookie!.status, 403);
+  for (const res of [crossOrigin, noOriginCrossSite, noOriginNoFetchMeta, wrongCookie]) {
+    assert.equal(res!.headers.getSetCookie().length, 0, "no binding cookie on refusal");
+  }
+
+  // The request is still usable from its own page (same-origin, Sec-Fetch-Site only also works).
+  const ok = await submitConsent(env, started, formToken, { origin: null, secFetchSite: "same-origin" });
+  assert.equal(ok!.status, 303);
+});
+
+test("wrong user_codes are counted and the request is denied at the limit", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  const formToken = await openConsent(env, started);
+
+  for (let i = 1; i < USER_CODE_MAX_ATTEMPTS; i++) {
+    const res = await submitConsent(env, started, formToken, { code: "BBBB-BBBB" === started.user_code ? "CCCC-CCCC" : "BBBB-BBBB" });
+    assert.equal(res!.status, 400);
+    assert.match(await res!.text(), /does not match/);
+    assert.equal(res!.headers.getSetCookie().length, 0);
+  }
+  const last = await submitConsent(env, started, formToken, { code: "BBBB-BBBB" === started.user_code ? "CCCC-CCCC" : "BBBB-BBBB" });
+  assert.equal(last!.status, 400);
+  assert.match(await last!.text(), /Too many incorrect codes/);
+
+  // Even the right code no longer works, and the bridge's poll ends.
+  const after = await submitConsent(env, started, formToken);
+  assert.equal(after!.status, 400);
+  const pollRes = await poll(env, clientId, started.state, started.verifier);
+  assert.equal((await pollRes!.json() as { error: string }).error, "access_denied");
+});
+
+test("Cancel on the consent page denies the request", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  const formToken = await openConsent(env, started);
+  const res = await submitConsent(env, started, formToken, { action: "deny" });
+  assert.equal(res!.status, 200);
+  const pollRes = await poll(env, clientId, started.state, started.verifier);
+  assert.equal((await pollRes!.json() as { error: string }).error, "access_denied");
+});
+
+test("an accepted user_code is single-use: a second browser cannot bind the same request", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const started = await startAuth(env, clientId);
+  await consentWithCode(env, started);
+
+  const again = await handleOAuthRequest(new Request(started.verification_uri), env);
+  assert.equal(again!.status, 400);
+  const formToken = "second-browser-token";
+  const resubmit = await submitConsent(env, started, formToken);
+  assert.equal(resubmit!.status, 400);
+  assert.equal(resubmit!.headers.getSetCookie().length, 0);
+});
+
+// ── Callback is bound to the browser that entered the code ───────────
+
+test("callback without the browser binding is refused before any code exchange", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  stubGitHub({ id: 11, login: "victim" }, []);
+
+  // A GitHub redirect for a request that never went through the consent page.
+  const started = await startAuth(env, clientId);
+  const unconsented = await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`, "anything");
+  assert.equal(unconsented!.status, 400);
+
+  // A consented request, but the callback arrives in another browser.
+  const { binding } = await consentWithCode(env, started);
+  const noCookie = await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`);
+  assert.equal(noCookie!.status, 400);
+  const otherCookie = await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`, "other-browser");
+  assert.equal(otherCookie!.status, 400);
+  const deniedElsewhere = await callback(env, `error=access_denied&state=${encodeURIComponent(started.state)}`);
+  assert.equal(deniedElsewhere!.status, 400);
+  assert.ok(!fetchLog.some((u) => u.startsWith("https://github.com/") || u.startsWith("https://api.github.com/")),
+    "no GitHub code exchange for an unbound callback");
+
+  // The request stays pending and completes in the bound browser.
+  const pending = await poll(env, clientId, started.state, started.verifier);
+  assert.equal((await pending!.json() as { error: string }).error, "authorization_pending");
+  const ok = await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`, binding);
+  assert.equal(ok!.status, 200);
+  const cleared = ok!.headers.getSetCookie().find((c) => c.startsWith("__Host-gwm_auth="));
+  assert.match(cleared ?? "", /Max-Age=0/, "binding cookie is cleared after completion");
+  const tokens = await poll(env, clientId, started.state, started.verifier);
+  assert.equal(tokens!.status, 200);
+});
+
+// ── Polling ──────────────────────────────────────────────────────────
 
 test("POST /oauth/token(web_authorization_poll) returns authorization_pending while state is pending", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const state = "state-pending-1234";
-
-  const authRes = await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(state)}`,
-    ),
-    env,
-  );
-  assert.equal(authRes!.status, 302);
-
-  const pollRes = await handleOAuthRequest(
-    formRequest("https://worker.example.com/oauth/token", {
-      grant_type: WEB_AUTH_POLL_GRANT,
-      state,
-      client_id: clientId,
-    }),
-    env,
-  );
+  const started = await startAuth(env, clientId);
+  const pollRes = await poll(env, clientId, started.state, started.verifier);
   assert.ok(pollRes);
   assert.equal(pollRes.status, 400);
   const body = await pollRes.json() as { error: string };
   assert.equal(body.error, "authorization_pending");
 });
 
-// ── Happy path: authorize → callback → poll → token pair ─────────────
+test("poll without the matching code_verifier is refused, before and after approval", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const { started } = await (async () => {
+    stubGitHub({ id: 12, login: "pkce" }, []);
+    const s = await startAuth(env, clientId);
+    for (const verifier of [undefined, "", pkcePair().verifier]) {
+      const res = await poll(env, clientId, s.state, verifier);
+      assert.equal(res!.status, 400);
+      assert.equal((await res!.json() as { error: string }).error, "invalid_grant");
+    }
+    const { binding } = await consentWithCode(env, s);
+    await callback(env, `code=dummy-code&state=${encodeURIComponent(s.state)}`, binding);
+    return { started: s };
+  })();
 
-test("new-user onboarding: authorize + callback + poll issues tokens", async () => {
+  const stolen = await poll(env, clientId, started.state, pkcePair().verifier);
+  assert.equal(stolen!.status, 400);
+  assert.equal((await stolen!.json() as { error: string }).error, "invalid_grant");
+  // The rightful client still receives the tokens.
+  const ok = await poll(env, clientId, started.state, started.verifier);
+  assert.equal(ok!.status, 200);
+});
+
+// ── Happy path: start → consent → callback → poll → token pair ───────
+
+test("new-user onboarding: start + consent + callback + poll issues tokens", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
 
   const { access_token, refresh_token } = await onboardUser(
     env,
     clientId,
-    "state-new-user-abcdef",
     { id: 42, login: "octocat" },
     [42, 4242],
   );
@@ -353,18 +618,10 @@ test("new-user onboarding: authorize + callback + poll issues tokens", async () 
 test("polling the same state twice returns expired_token after the first consume", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const state = "state-consumed-once-xyz";
-  await onboardUser(env, clientId, state, { id: 7, login: "consumer" }, []);
+  const { started } = await onboardUser(env, clientId, { id: 7, login: "consumer" }, []);
 
   // Second poll against the same state must fail — the record was consumed.
-  const secondPoll = await handleOAuthRequest(
-    formRequest("https://worker.example.com/oauth/token", {
-      grant_type: WEB_AUTH_POLL_GRANT,
-      state,
-      client_id: clientId,
-    }),
-    env,
-  );
+  const secondPoll = await poll(env, clientId, started.state, started.verifier);
   assert.equal(secondPoll!.status, 400);
   const body = await secondPoll!.json() as { error: string };
   assert.equal(body.error, "expired_token");
@@ -375,36 +632,17 @@ test("polling the same state twice returns expired_token after the first consume
 test("GitHub access_denied on /oauth/callback surfaces as access_denied on next poll", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const state = "state-denied-qrst";
-
-  // Start the authorize state.
-  await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=${encodeURIComponent(state)}`,
-    ),
-    env,
-  );
+  const started = await startAuth(env, clientId);
+  const { binding } = await consentWithCode(env, started);
 
   // User declines on the GitHub consent screen. No upstream fetch is needed
   // because the callback short-circuits on the error parameter.
-  const cbRes = await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/callback?error=access_denied&state=${encodeURIComponent(state)}`,
-    ),
-    env,
-  );
+  const cbRes = await callback(env, `error=access_denied&state=${encodeURIComponent(started.state)}`, binding);
   assert.ok(cbRes);
   assert.equal(cbRes.status, 200);
 
   // Next poll returns access_denied so the bridge can stop and surface a clear error.
-  const pollRes = await handleOAuthRequest(
-    formRequest("https://worker.example.com/oauth/token", {
-      grant_type: WEB_AUTH_POLL_GRANT,
-      state,
-      client_id: clientId,
-    }),
-    env,
-  );
+  const pollRes = await poll(env, clientId, started.state, started.verifier);
   assert.equal(pollRes!.status, 400);
   const body = await pollRes!.json() as { error: string };
   assert.equal(body.error, "access_denied");
@@ -439,7 +677,7 @@ test("authenticateApiRequest rejects unknown token", async () => {
 test("refresh_token rotation invalidates the previous access and refresh tokens", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const first = await onboardUser(env, clientId, "state-rotation-aaaa", { id: 7, login: "rotuser" }, []);
+  const first = await onboardUser(env, clientId, { id: 7, login: "rotuser" }, []);
 
   // Rotate via refresh_token.
   const rotRes = await handleOAuthRequest(
@@ -493,7 +731,7 @@ test("refresh_token rotation invalidates the previous access and refresh tokens"
 test("process-restart: tokens stored in KV remain valid across fresh authenticator invocations", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const issued = await onboardUser(env, clientId, "state-persist-uvwx", { id: 99, login: "persist" }, []);
+  const issued = await onboardUser(env, clientId, { id: 99, login: "persist" }, []);
 
   // Simulate a process restart: drop the fetch stub (nothing should be called),
   // then validate the same access_token again via a brand-new Request.
@@ -594,7 +832,7 @@ test("GET /oauth/client-metadata.json serves the bridge document whose client_id
 
 test("first-party CIMD client completes authorize/poll/refresh without registration or document fetch", async () => {
   const env = makeEnv();
-  const issued = await onboardUser(env, FIRST_PARTY_CLIENT_ID, "state-cimd-first-party", { id: 501, login: "cimd" }, []);
+  const issued = await onboardUser(env, FIRST_PARTY_CLIENT_ID, { id: 501, login: "cimd" }, []);
   assert.ok(!fetchLog.some((u) => u.includes("client-metadata.json") || u.includes("cloudflare-dns.com")));
   const kv = env.OAUTH_KV as unknown as MockKV;
   assert.ok(!kv.list().some((k) => k.startsWith("client:")), "no DCR record is created");
@@ -627,22 +865,19 @@ test("first-party CIMD client completes authorize/poll/refresh without registrat
 test("third-party CIMD client is fetched once, cached, and can complete the poll flow", async () => {
   const env = makeEnv();
   serveThirdParty(thirdPartyDoc());
-  await onboardUser(env, THIRD_PARTY_CLIENT_ID, "state-cimd-third-party", { id: 502, login: "third" }, []);
+  await onboardUser(env, THIRD_PARTY_CLIENT_ID, { id: 502, login: "third" }, []);
   const docFetches = fetchLog.filter((u) => u === THIRD_PARTY_CLIENT_ID).length;
-  assert.equal(docFetches, 1, "authorize fetches, poll is served from cache");
+  assert.equal(docFetches, 1, "request start fetches, poll is served from cache");
   const kv = env.OAUTH_KV as unknown as MockKV;
   assert.equal(kv.list().filter((k) => k.startsWith("cimd:")).length, 1);
 });
 
-test("CIMD client that declares only authorization_code is refused at authorize", async () => {
+test("CIMD client that declares only authorization_code is refused at request start", async () => {
   const env = makeEnv();
   const doc = thirdPartyDoc();
   delete doc.grant_types;
   serveThirdParty(doc);
-  const res = await handleOAuthRequest(
-    new Request(`https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(THIRD_PARTY_CLIENT_ID)}&state=state-authcode-only`),
-    env,
-  );
+  const res = await startRequest(env, THIRD_PARTY_CLIENT_ID, { challenge: pkcePair().challenge });
   assert.equal(res!.status, 400);
   const body = await res!.json() as { error: string; error_description: string };
   assert.equal(body.error, "unauthorized_client");
@@ -654,10 +889,7 @@ test("CIMD client that declares only authorization_code is refused at authorize"
 test("CIMD client whose host resolves to a private address is refused without fetching the document", async () => {
   const env = makeEnv();
   serveThirdParty(thirdPartyDoc(), ["10.0.0.7"]);
-  const res = await handleOAuthRequest(
-    new Request(`https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(THIRD_PARTY_CLIENT_ID)}&state=state-private-host`),
-    env,
-  );
+  const res = await startRequest(env, THIRD_PARTY_CLIENT_ID, { challenge: pkcePair().challenge });
   assert.equal(res!.status, 401);
   const body = await res!.json() as { error: string; error_description: string };
   assert.equal(body.error, "invalid_client");
@@ -682,10 +914,7 @@ test("invalid CIMD documents and malformed client_id URLs are refused with inval
   assert.ok(!kv.list().some((k) => k.startsWith("cimd:")));
 
   for (const clientId of ["http://client.example.org/c.json", "https://127.0.0.1/c.json", "https://client.example.org/c.json#x"]) {
-    const res = await handleOAuthRequest(
-      new Request(`https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=state-bad-url`),
-      env,
-    );
+    const res = await startRequest(env, clientId, { challenge: pkcePair().challenge });
     assert.equal(res!.status, 401, clientId);
     assert.equal((await res!.json() as { error: string }).error, "invalid_client");
   }
@@ -694,7 +923,7 @@ test("invalid CIMD documents and malformed client_id URLs are refused with inval
 test("DCR clients keep working unchanged next to CIMD", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const issued = await onboardUser(env, clientId, "state-dcr-unchanged", { id: 503, login: "dcr" }, []);
+  const issued = await onboardUser(env, clientId, { id: 503, login: "dcr" }, []);
   assert.ok(!fetchLog.some((u) => u.includes("cloudflare-dns.com")));
   const rotRes = await handleOAuthRequest(
     formRequest("https://worker.example.com/oauth/token", {
@@ -730,16 +959,11 @@ test("CIMD outbound resolution is rate-limited per IP; own document, DCR and cac
     }
     return null;
   };
-  const authorize = (clientId: string, state: string) => handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&state=${state}`,
-      { headers: { "CF-Connecting-IP": ip } },
-    ),
-    env,
-  );
+  const authorize = (clientId: string, _label: string) =>
+    startRequest(env, clientId, { challenge: pkcePair().challenge, headers: { "CF-Connecting-IP": ip } });
 
   // Warm the cache for one valid third-party client (1 counted fetch).
-  assert.equal((await authorize(THIRD_PARTY_CLIENT_ID, "state-rl-warm"))!.status, 302);
+  assert.equal((await authorize(THIRD_PARTY_CLIENT_ID, "state-rl-warm"))!.status, 200);
   // 9 more distinct bad ids exhaust the 10/min bucket; each is a real fetch.
   for (let i = 0; i < 9; i++) {
     const res = await authorize(`https://client.example.org/bad/${i}.json`, `state-rl-bad-${i}`);
@@ -755,29 +979,21 @@ test("CIMD outbound resolution is rate-limited per IP; own document, DCR and cac
   assert.equal(docFetches, 10, "a rate-limited resolution makes no outbound request");
 
   // Not counted: cached third-party document, the Worker's own document, DCR ids.
-  assert.equal((await authorize(THIRD_PARTY_CLIENT_ID, "state-rl-cached"))!.status, 302);
-  assert.equal((await authorize(FIRST_PARTY_CLIENT_ID, "state-rl-first-party"))!.status, 302);
-  assert.equal((await authorize(await registerClient(env), "state-rl-dcr"))!.status, 302);
+  assert.equal((await authorize(THIRD_PARTY_CLIENT_ID, "state-rl-cached"))!.status, 200);
+  assert.equal((await authorize(FIRST_PARTY_CLIENT_ID, "state-rl-first-party"))!.status, 200);
+  assert.equal((await authorize(await registerClient(env), "state-rl-dcr"))!.status, 200);
   assert.equal(docFetches, 10);
 
   // Another IP has its own bucket.
-  const other = await handleOAuthRequest(
-    new Request(
-      `https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent("https://client.example.org/bad/x.json")}&state=state-rl-other`,
-      { headers: { "CF-Connecting-IP": "198.51.100.78" } },
-    ),
-    env,
-  );
+  const other = await startRequest(env, "https://client.example.org/bad/x.json",
+    { challenge: pkcePair().challenge, headers: { "CF-Connecting-IP": "198.51.100.78" } });
   assert.equal(other!.status, 401);
 });
 
 test("CIMD clients on a non-default port are refused with the same generic error, without any request", async () => {
   const env = makeEnv();
   serveThirdParty(thirdPartyDoc());
-  const res = await handleOAuthRequest(
-    new Request(`https://worker.example.com/oauth/authorize?client_id=${encodeURIComponent("https://client.example.org:8443/mcp/client.json")}&state=state-port`),
-    env,
-  );
+  const res = await startRequest(env, "https://client.example.org:8443/mcp/client.json", { challenge: pkcePair().challenge });
   assert.equal(res!.status, 401);
   const body = await res!.json() as { error: string; error_description: string };
   assert.deepEqual(body, { error: "invalid_client", error_description: "Client ID Metadata Document could not be resolved or is invalid" });

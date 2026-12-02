@@ -18,8 +18,10 @@
 
 v0.11.1 以降、MCP クライアントは **Worker-hosted web OAuth flow** で認証します。GitHub 標準のログイン + 2FA（Google Authenticator など見慣れた UX）がそのまま使えます。初回のツール呼び出し時に以下が同時に起きます:
 
-1. **ブラウザが自動で開きます**（`https://<worker>/oauth/authorize?client_id=...&state=...` → GitHub のログイン画面に 302 リダイレクト）
-2. **ツール呼び出しの応答として authorize URL が即座に返ります**（ポーリングの完了を待たず、すぐ retry できる）
+1. **ブラウザが自動で Worker の同意画面を開きます**（`https://<worker>/oauth/authorize?request=...`）。MCP クライアントが表示する短いコード（例: `BCDF-GHJK`）を入力すると、GitHub のログイン画面に進みます。コードは URL に含まれず、sign-in はコードを入力したブラウザでだけ完了します。
+2. **ツール呼び出しの応答として URL とコードが即座に返ります**（ポーリングの完了を待たず、すぐ retry できる）
+
+コードは、自分の MCP クライアントがいま開いたページにだけ入力してください。他人から sign-in のリンクやコードを送られた場合は Cancel を選んでください。承認すると、その相手があなたの webhook イベントにアクセスできるようになります。
 
 同じ OS アカウント・Worker URL・認証保存領域の複数 bridge は、1 つのブラウザ認証と pending URL を共有します。tool は URL の生成を最大 15 秒待ち、承認 poll は背景で最大 600 秒続けます。内部調停は `127.0.0.1` のみに listen し、制限された `~/.github-webhook-mcp/web-auth-<scope>.json` 内のランダム capability で全要求を認証します。この listener では OAuth 資格情報を送受信しません。owner の終了/期限切れ後は回復できます。loopback が禁止された環境や scope 由来 port の衝突時は、別 flow を起動せず再試行可能な調停エラーになります。既存 global token/client cache を Worker 別の保存へ移行する変更ではありません。
 
@@ -28,7 +30,9 @@ Claude Code / Claude Desktop のチャット上には、おおよそ次のよう
 ```
 OAuth authorization required.
 
-Open this URL in your browser: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
+Open this URL in your browser: https://<your-worker>/oauth/authorize?request=<request-id>
+When the page asks for a code, enter: BCDF-GHJK
+Enter this code only on the page this client opened; never give it to anyone.
 
 This link is valid for about 10 minutes.
 A browser window should have opened automatically. Sign in on GitHub, then retry the same tool call — subsequent calls will succeed once authorization completes.
@@ -40,14 +44,15 @@ A browser window should have opened automatically. Sign in on GitHub, then retry
 
 ```
 [github-webhook-mcp] OAuth authorization required.
-[github-webhook-mcp] Opening: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
+[github-webhook-mcp] Opening: https://<your-worker>/oauth/authorize?request=<request-id>
+[github-webhook-mcp] When the page asks for a code, enter: BCDF-GHJK
 [github-webhook-mcp] Approve in the browser window; the tab can be closed when done.
-[github-webhook-mcp] Waiting for approval (state expires in 600s)...
+[github-webhook-mcp] Waiting for approval (request expires in 600s)...
 ```
 
-> **ブラウザ自動オープンが失敗した場合:** 応答と stderr ログに URL がそのまま残るので、手動でコピーしてブラウザに貼り付けてください。Windows では `start`、macOS では `open`、Linux では `xdg-open` を使用します。
+> **ブラウザ自動オープンが失敗した場合:** 応答と stderr ログに URL がそのまま残るので、手動でコピーしてブラウザに貼り付けてください。ブラウザは shell を通さずに起動します（Windows は `rundll32 url.dll,FileProtocolHandler <url>`、macOS は `open`、Linux は `xdg-open`）。開くのは `WEBHOOK_WORKER_URL` と同じ origin の http(s) URL だけです。
 
-> **v0.11.2 Windows hotfix:** v0.11.1 の Windows 版はブラウザ自動オープン時に authorize URL を cmd.exe にクォート無しで渡していたため、URL に含まれる `&` が command separator として解釈され、`state` パラメータが欠落して `/oauth/authorize` が 400 を返していました。v0.11.2 では URL を `"..."` で囲んで shell 経由で起動するようにしたので、`&` がリテラル扱いされ state が正しくブラウザに届きます。v0.11.1 で自動オープンが機能しなかった Windows ユーザーは v0.11.2 に更新してください（手動 URL コピーは引き続きフォールバックとして動作します）。
+> **v0.11.2 Windows hotfix:** v0.11.1 の Windows 版はブラウザ自動オープン時に authorize URL を cmd.exe にクォート無しで渡していたため、URL に含まれる `&` が command separator として解釈され、`state` パラメータが欠落して `/oauth/authorize` が 400 を返していました。v0.11.2 では URL を `"..."` で囲んで shell 経由で起動するようにしたので、`&` がリテラル扱いされ state が正しくブラウザに届きます。v0.11.1 で自動オープンが機能しなかった Windows ユーザーは v0.11.2 に更新してください（手動 URL コピーは引き続きフォールバックとして動作します）。現在の版は shell 経由でブラウザを起動しません。
 
 > **旧バージョンからの移行:** v0.11.0 以前（localhost callback flow / device flow どちらも）の `~/.github-webhook-mcp/oauth-tokens.json` は flow marker が一致しないため自動で無視され、初回ツール呼び出し時に新しい web OAuth flow で再認証が走ります。特別な手作業は不要です。
 
@@ -303,7 +308,10 @@ claude --dangerously-load-development-channels server:github-webhook-mcp
 | Webhook が 403 を返す | `GITHUB_WEBHOOK_SECRET` が GitHub App の設定と一致していない。両方の値を確認 |
 | Webhook が 429 を返す | 本文が `tenant quota exceeded` なら、1 時間の枠で受信したイベント数がテナントの上限（デフォルト 10,000 件）を超過。枠が変わるまで待つ（`mark_processed` で処理しても件数は減らない）。それ以外は IP 単位のレート制限で、`Retry-After` の時間を待って再試行 |
 | `/oauth/callback` で「Authorization failed」が出る | GitHub App の Callback URL に `https://<your-worker>/oauth/callback` が登録されていない、または `GITHUB_CLIENT_SECRET` が未設定 / 不一致。ステップ 4 と 5 を確認 |
-| ブラウザで GitHub のログイン画面が表示されない | Worker の `/oauth/authorize` にアクセスできているか確認（`https://<your-worker>/oauth/authorize?client_id=...&state=...` を直接開くと 302 redirect で `github.com/login/oauth/authorize` に飛ぶはず） |
+| ブラウザで GitHub のログイン画面が表示されない | Worker の `/oauth/authorize` にアクセスできているか確認（ツール応答の URL を開くとコード入力の同意画面が出て、コードを入力すると `github.com/login/oauth/authorize` に redirect されるはず） |
+| ブラウザに「Update required」が出る | MCP ブリッジがクライアント束縛前の版で、Worker がその authorize リンクを受け付けません。ブリッジ（`github-webhook-mcp`）を更新してツール呼び出しを再試行してください。保存済み token はその間も利用・refresh できます |
+| GitHub ログイン後に「Authorization not completed」が出る | コードを入力したのとは別のブラウザで GitHub の sign-in が終わった（または Worker の cookie がブロックされている）。ツール応答の URL を開き、コード入力から sign-in まで同じブラウザで行ってください |
+| 「That code does not match」/「Too many incorrect codes」が出る | 最新のツール応答または stderr ログのコードを入力してください。5 回間違えると要求は取り消されるので、ツール呼び出しを再試行して新しい URL とコードを受け取ってください |
 | Claude Code のログに authorize URL が表示されない | stderr の出力を確認。`[github-webhook-mcp] OAuth authorization required.` のセクションに `Opening: https://<worker>/oauth/authorize?...` が出力されているはず |
 | `~/.github-webhook-mcp/oauth-tokens.json` が無視される | v0.11.1 に更新した際、flow marker が `web` でない旧ファイル（localhost flow / device flow）は自動で無視されます。ブラウザで authorize URL を開いて再認証してください |
 | KV エラーが出る | `wrangler.toml` の KV ID が `wrangler kv namespace create` の出力と一致しているか確認 |

@@ -18,8 +18,10 @@ Language: English | [Japanese](installation.ja.md)
 
 Since v0.11.1, MCP clients authenticate through a **Worker-hosted web OAuth flow**. The standard GitHub login + 2FA (the familiar UX, e.g. Google Authenticator) works as is. On the first tool call, two things happen at once:
 
-1. **A browser opens automatically** (`https://<worker>/oauth/authorize?client_id=...&state=...` → 302 redirect to the GitHub login page)
-2. **The authorize URL is returned immediately as the tool call response** (it does not wait for polling to finish, so you can retry right away)
+1. **A browser opens automatically** on the Worker's consent page (`https://<worker>/oauth/authorize?request=...`). Enter the short code your MCP client shows (for example `BCDF-GHJK`); the page then continues to the GitHub login page. The code is never part of the URL, and the sign-in completes only in the browser where it was entered.
+2. **The URL and the code are returned immediately as the tool call response** (it does not wait for polling to finish, so you can retry right away)
+
+Enter the code only on a page that your own MCP client just opened. If someone else sends you a sign-in link or a code, choose Cancel: approving it would give them access to your webhook events.
 
 Concurrent bridges using the same OS account, Worker URL and authentication directory share one browser flow and pending URL. Tool calls wait at most 15 seconds for that URL, while approval polling continues for up to 600 seconds. Private coordination listens only on `127.0.0.1` and authenticates every request using a random capability in a restrictive `~/.github-webhook-mcp/web-auth-<scope>.json` record; OAuth credentials never cross that listener. Owner exit/expiry permits recovery. If loopback listening is blocked or the scope-derived port conflicts, the bridge fails closed with a retryable coordination error. Existing global token/client caches are not migrated to per-Worker storage.
 
@@ -28,7 +30,9 @@ In the Claude Code / Claude Desktop chat, you will see a response roughly like t
 ```
 OAuth authorization required.
 
-Open this URL in your browser: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
+Open this URL in your browser: https://<your-worker>/oauth/authorize?request=<request-id>
+When the page asks for a code, enter: BCDF-GHJK
+Enter this code only on the page this client opened; never give it to anyone.
 
 This link is valid for about 10 minutes.
 A browser window should have opened automatically. Sign in on GitHub, then retry the same tool call — subsequent calls will succeed once authorization completes.
@@ -40,14 +44,15 @@ In parallel, the same information is written to the stderr log (a fallback if yo
 
 ```
 [github-webhook-mcp] OAuth authorization required.
-[github-webhook-mcp] Opening: https://<your-worker>/oauth/authorize?client_id=abc&state=xyz
+[github-webhook-mcp] Opening: https://<your-worker>/oauth/authorize?request=<request-id>
+[github-webhook-mcp] When the page asks for a code, enter: BCDF-GHJK
 [github-webhook-mcp] Approve in the browser window; the tab can be closed when done.
-[github-webhook-mcp] Waiting for approval (state expires in 600s)...
+[github-webhook-mcp] Waiting for approval (request expires in 600s)...
 ```
 
-> **If the browser does not open automatically:** The URL remains in the response and in the stderr log, so copy it and paste it into your browser manually. The bridge uses `start` on Windows, `open` on macOS and `xdg-open` on Linux.
+> **If the browser does not open automatically:** The URL remains in the response and in the stderr log, so copy it and paste it into your browser manually. The bridge launches the browser without a shell: `rundll32 url.dll,FileProtocolHandler <url>` on Windows, `open` on macOS and `xdg-open` on Linux. It only opens http(s) URLs on the `WEBHOOK_WORKER_URL` origin.
 
-> **v0.11.2 Windows hotfix:** On Windows, v0.11.1 passed the authorize URL to cmd.exe unquoted when auto-opening the browser, so the `&` in the URL was interpreted as a command separator, the `state` parameter was dropped, and `/oauth/authorize` returned 400. v0.11.2 wraps the URL in `"..."` and launches it through the shell, so `&` is treated literally and `state` reaches the browser correctly. Windows users whose auto-open did not work on v0.11.1 should update to v0.11.2 (manual URL copy keeps working as a fallback).
+> **v0.11.2 Windows hotfix:** On Windows, v0.11.1 passed the authorize URL to cmd.exe unquoted when auto-opening the browser, so the `&` in the URL was interpreted as a command separator, the `state` parameter was dropped, and `/oauth/authorize` returned 400. v0.11.2 wraps the URL in `"..."` and launches it through the shell, so `&` is treated literally and `state` reaches the browser correctly. Windows users whose auto-open did not work on v0.11.1 should update to v0.11.2 (manual URL copy keeps working as a fallback). Current versions no longer launch the browser through a shell.
 
 > **Migrating from older versions:** A `~/.github-webhook-mcp/oauth-tokens.json` from v0.11.0 or earlier (either the localhost callback flow or the device flow) has a non-matching flow marker, so it is ignored automatically and the new web OAuth flow re-authenticates on the first tool call. No manual steps are needed.
 
@@ -303,7 +308,10 @@ After deploying, you can check that it works:
 | Webhook returns 403 | `GITHUB_WEBHOOK_SECRET` does not match the GitHub App setting. Check both values |
 | Webhook returns 429 | If the body is `tenant quota exceeded`, the tenant has received more events than its limit (default 10,000) in the current one-hour window. Wait for the window to elapse; `mark_processed` does not lower the count. Otherwise it is the per-IP rate limit; retry after `Retry-After` |
 | `/oauth/callback` shows "Authorization failed" | `https://<your-worker>/oauth/callback` is not registered as the GitHub App Callback URL, or `GITHUB_CLIENT_SECRET` is unset / mismatched. Check steps 4 and 5 |
-| The GitHub login page does not appear in the browser | Check that the Worker's `/oauth/authorize` is reachable (opening `https://<your-worker>/oauth/authorize?client_id=...&state=...` directly should 302-redirect to `github.com/login/oauth/authorize`) |
+| The GitHub login page does not appear in the browser | Check that the Worker's `/oauth/authorize` is reachable: the URL from the tool response should show a consent page asking for the code, and entering the code should redirect to `github.com/login/oauth/authorize` |
+| The browser shows "Update required" | The MCP bridge predates client-bound sign-in, and the Worker no longer accepts its authorize links. Update the bridge (`github-webhook-mcp`) and retry the tool call. Saved tokens keep working and refreshing in the meantime |
+| The browser shows "Authorization not completed" after GitHub sign-in | The GitHub sign-in finished in a browser other than the one where the code was entered (or cookies are blocked for the Worker). Open the URL from the tool response, enter the code and sign in in that same browser |
+| "That code does not match" / "Too many incorrect codes" | Enter the code from the latest tool response or stderr log. After five wrong codes the request is cancelled; retry the tool call to get a new URL and code |
 | The authorize URL does not appear in the Claude Code log | Check the stderr output. The `[github-webhook-mcp] OAuth authorization required.` section should contain `Opening: https://<worker>/oauth/authorize?...` |
 | `~/.github-webhook-mcp/oauth-tokens.json` is ignored | When updating to v0.11.1, an old file whose flow marker is not `web` (localhost flow / device flow) is ignored automatically. Open the authorize URL in a browser and re-authenticate |
 | KV errors | Check that the KV ID in `wrangler.toml` matches the output of `wrangler kv namespace create` |
