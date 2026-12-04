@@ -596,3 +596,159 @@ it("broadcasts workflow intermediate actions even when the foreground hides them
     expect(await (await stub.fetch(new Request(`${BASE}/pending-events`))).json()).toEqual([]);
   } finally { socket.close(); }
 });
+
+// Requirement-level coverage for docs/requirements/event-store.md R-1, R-2 and
+// R-6 (the parts the existing route-level tests above did not pin).
+
+// The Worker addresses an account's store as `store-<account id>` (index.ts);
+// the same naming is used here so the separation observed is the real one.
+function accountStore(accountId: number) {
+  return storeFor(`store-${accountId}`);
+}
+
+describe("event store R-1: per-account storage", () => {
+  it("returns every field of a received event by id, with the payload as sent and processed=false", async () => {
+    const stub = accountStore(930101);
+    const receivedAt = isoFromNow(-1 * DAY_MS);
+    const payload = { action: "opened", number: 7, nested: { list: [1, "two", null], flag: false } };
+    // The shape index.ts hands to the store on ingest.
+    await ingest(stub, {
+      id: "r1-full",
+      type: "pull_request",
+      received_at: receivedAt,
+      processed: false,
+      payload,
+    } as WebhookEvent);
+
+    const res = await stub.fetch(new Request(`${BASE}/event?id=r1-full`));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      id: "r1-full",
+      type: "pull_request",
+      received_at: receivedAt,
+      processed: false,
+      trigger_status: null,
+      last_triggered_at: null,
+      payload,
+    });
+  });
+
+  it("does not show one account's events to another account's store", async () => {
+    const a = accountStore(930111);
+    const b = accountStore(930112);
+    await ingest(a, makeEvent({ id: "r1-only-a", type: "issues", received_at: isoFromNow(-1 * DAY_MS) }));
+
+    // Account B sees nothing of A's event on any read route.
+    expect((await b.fetch(new Request(`${BASE}/event?id=r1-only-a`))).status).toBe(404);
+    expect(await (await b.fetch(new Request(`${BASE}/pending-status`))).json()).toEqual({
+      pending_count: 0,
+      latest_received_at: null,
+      types: {},
+    });
+    expect(await (await b.fetch(new Request(`${BASE}/pending-events`))).json()).toEqual([]);
+    expect(await (await b.fetch(new Request(`${BASE}/webhook-events`))).json()).toEqual([]);
+
+    // Account A still holds it.
+    expect((await a.fetch(new Request(`${BASE}/event?id=r1-only-a`))).status).toBe(200);
+  });
+
+  it("keeps the same id separate per account: marking it in one account leaves the other pending", async () => {
+    const a = accountStore(930121);
+    const b = accountStore(930122);
+    await ingest(a, makeEvent({ id: "r1-shared", type: "issues", received_at: isoFromNow(-1 * DAY_MS), payload: { from: "a" } }));
+    await ingest(b, makeEvent({ id: "r1-shared", type: "push", received_at: isoFromNow(-1 * DAY_MS), payload: { from: "b" } }));
+
+    const mp = await a.fetch(
+      new Request(`${BASE}/mark-processed`, { method: "POST", body: JSON.stringify({ event_id: "r1-shared" }) }),
+    );
+    expect(mp.status).toBe(200);
+
+    const evA = (await (await a.fetch(new Request(`${BASE}/event?id=r1-shared`))).json()) as WebhookEvent;
+    const evB = (await (await b.fetch(new Request(`${BASE}/event?id=r1-shared`))).json()) as WebhookEvent;
+    expect(evA).toMatchObject({ type: "issues", processed: true, payload: { from: "a" } });
+    expect(evB).toMatchObject({ type: "push", processed: false, payload: { from: "b" } });
+    expect(((await (await b.fetch(new Request(`${BASE}/pending-status`))).json()) as PendingStatus).pending_count).toBe(1);
+  });
+});
+
+describe("event store R-2: the same id received again", () => {
+  it("returns a processed event to pending when its id is received again, with the new content", async () => {
+    const stub = accountStore(930201);
+    await ingest(stub, makeEvent({ id: "r2-again", type: "issues", received_at: isoFromNow(-2 * DAY_MS), payload: { v: 1 } }));
+
+    const mp = await stub.fetch(
+      new Request(`${BASE}/mark-processed`, { method: "POST", body: JSON.stringify({ event_id: "r2-again" }) }),
+    );
+    expect(mp.status).toBe(200);
+    expect(((await (await stub.fetch(new Request(`${BASE}/pending-status`))).json()) as PendingStatus).pending_count).toBe(0);
+
+    // Redelivery: index.ts always ingests with processed=false.
+    const laterAt = isoFromNow(-1 * DAY_MS);
+    await ingest(stub, makeEvent({ id: "r2-again", type: "issue_comment", received_at: laterAt, payload: { v: 2 } }));
+
+    const status = (await (await stub.fetch(new Request(`${BASE}/pending-status`))).json()) as PendingStatus;
+    expect(status).toEqual({ pending_count: 1, latest_received_at: laterAt, types: { issue_comment: 1 } });
+    const ev = (await (await stub.fetch(new Request(`${BASE}/event?id=r2-again`))).json()) as WebhookEvent;
+    expect(ev).toMatchObject({ id: "r2-again", type: "issue_comment", received_at: laterAt, processed: false, payload: { v: 2 } });
+  });
+});
+
+describe("event store R-6: reading the retention values", () => {
+  // The store reads PURGE_AFTER_DAYS / UNPROCESSED_PURGE_AFTER_DAYS from its env
+  // on every purge. The test pool binds neither, so each case swaps the live
+  // instance's env for the values under test before driving the sweep.
+  async function withRetentionEnv(stub: DurableObjectStub, vars: Record<string, string>) {
+    await runInDurableObject(stub, (instance: any) => {
+      instance.env = { ...instance.env, ...vars };
+    });
+  }
+
+  // Rows on both sides of both default windows (3d processed / 90d unprocessed).
+  async function seed(stub: DurableObjectStub) {
+    await ingest(stub, makeEvent({ id: "p-4d", received_at: isoFromNow(-4 * DAY_MS), processed: true }));
+    await ingest(stub, makeEvent({ id: "p-2d", received_at: isoFromNow(-2 * DAY_MS), processed: true }));
+    await ingest(stub, makeEvent({ id: "u-91d", received_at: isoFromNow(-91 * DAY_MS) }));
+    await ingest(stub, makeEvent({ id: "u-89d", received_at: isoFromNow(-89 * DAY_MS) }));
+  }
+
+  async function present(stub: DurableObjectStub) {
+    const ids: string[] = [];
+    for (const id of ["p-4d", "p-2d", "u-91d", "u-89d"]) {
+      if ((await stub.fetch(new Request(`${BASE}/event?id=${id}`))).status === 200) ids.push(id);
+    }
+    return ids;
+  }
+
+  it("honors valid values (control: the env swap reaches the purge)", async () => {
+    const stub = accountStore(930601);
+    await seed(stub);
+    await withRetentionEnv(stub, { PURGE_AFTER_DAYS: "10", UNPROCESSED_PURGE_AFTER_DAYS: "200" });
+
+    expect(await sweep(stub)).toEqual({ success: true, processed: 0, unprocessed: 0 });
+    expect(await present(stub)).toEqual(["p-4d", "p-2d", "u-91d", "u-89d"]);
+  });
+
+  for (const [label, value] of [["non-numeric", "abc"], ["negative", "-1"]] as const) {
+    it(`falls back to the default 3 / 90 days when the values are ${label} (${value})`, async () => {
+      const stub = accountStore(label === "non-numeric" ? 930611 : 930612);
+      await seed(stub);
+      await withRetentionEnv(stub, { PURGE_AFTER_DAYS: value, UNPROCESSED_PURGE_AFTER_DAYS: value });
+
+      expect(await sweep(stub)).toEqual({ success: true, processed: 1, unprocessed: 1 });
+      expect(await present(stub)).toEqual(["p-2d", "u-89d"]);
+    });
+  }
+
+  it("falls back to the default 3 days on the mark-processed purge path too", async () => {
+    const stub = accountStore(930621);
+    await seed(stub);
+    await withRetentionEnv(stub, { PURGE_AFTER_DAYS: "abc", UNPROCESSED_PURGE_AFTER_DAYS: "-1" });
+
+    // An empty batch marks nothing but still runs the per-call purge.
+    const mp = await stub.fetch(
+      new Request(`${BASE}/mark-processed`, { method: "POST", body: JSON.stringify({ event_ids: [] }) }),
+    );
+    expect(((await mp.json()) as BatchResponse).purged).toBe(1);
+    expect(await present(stub)).toEqual(["p-2d", "u-91d", "u-89d"]);
+  });
+});

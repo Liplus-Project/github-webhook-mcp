@@ -34,12 +34,12 @@ Keep received webhook events per account without losing any until the agent mark
 
 CI runs `worker/test/` with `npm test` (`.github/workflows/ci.yml`).
 
-- **R-1** — `workers/store.test.ts` "returns the full event when found", "returns full WebhookEvent records with parsed payload, newest-first". Separation between accounts: none.
-- **R-2** — `workers/store.test.ts` "stores idempotently on id (INSERT OR REPLACE): re-ingesting the same id does not duplicate". A processed event becoming pending again: none.
+- **R-1** — `workers/store.test.ts` "returns the full event when found", "returns full WebhookEvent records with parsed payload, newest-first", "returns every field of a received event by id, with the payload as sent and processed=false", "does not show one account's events to another account's store", "keeps the same id separate per account: marking it in one account leaves the other pending".
+- **R-2** — `workers/store.test.ts` "stores idempotently on id (INSERT OR REPLACE): re-ingesting the same id does not duplicate", "returns a processed event to pending when its id is received again, with the new content".
 - **R-3** — `workers/store.test.ts` "flips processed so a within-retention event drops out of pending but remains fetchable by id, returning purged=0".
 - **R-4** — `workers/store.test.ts` "deletes processed events older than the retention window and reports the purged count", "keeps unprocessed events regardless of age", "runs the retention purge once for the whole batch".
 - **R-5** — `workers/store.test.ts` "purges UNPROCESSED events older than UNPROCESSED_PURGE_AFTER_DAYS (default 90)", "keeps UNPROCESSED events within the 90-day window", "purges PROCESSED events older than PURGE_AFTER_DAYS (default 3) in the same sweep — no mark_processed call required", "sweeps processed (>3d) and unprocessed (>90d) together while keeping in-window rows of both classes", "arms a sweep alarm on first request and reschedules after the alarm fires", "alarm() sweeps overdue rows when no consumer ever calls mark_processed".
-- **R-6** — None.
+- **R-6** — `workers/store.test.ts` "honors valid values (control: the env swap reaches the purge)", "falls back to the default 3 / 90 days when the values are non-numeric (abc)", "falls back to the default 3 / 90 days when the values are negative (-1)", "falls back to the default 3 days on the mark-processed purge path too".
 
 ## Implementation
 
