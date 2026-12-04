@@ -17,7 +17,10 @@
  *     verifiers are refused
  *   - polling returns authorization_pending while state is pending
  *   - callback → pending poll turns into an approved token pair on next poll
+ *   - the callback reads one page of 100 installations into the grant and
+ *     answers 502 when the code exchange or the profile fetch fails
  *   - refresh_token rotation invalidates the previous token pair
+ *   - access tokens live 1 hour and refresh tokens 30 days (clock moved ahead)
  *   - access_token validates via the middleware across simulated restarts
  *   - user-denied callback surfaces as access_denied on the next poll
  *   - Client ID Metadata Documents (#254): metadata advertises support next to
@@ -648,6 +651,66 @@ test("GitHub access_denied on /oauth/callback surfaces as access_denied on next 
   assert.equal(body.error, "access_denied");
 });
 
+// ── Callback: installations and upstream failures ────────────────────
+
+test("callback reads the user's installations (one page of 100) into the grant's readable accounts", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const { access_token } = await onboardUser(env, clientId, { id: 501, login: "installs" }, [501, 601, 701]);
+
+  const installCalls = fetchLog.filter((u) => u.startsWith("https://api.github.com/user/installations"));
+  assert.deepEqual(installCalls, ["https://api.github.com/user/installations?per_page=100"]);
+
+  const authResult = await authenticateApiRequest(new Request(`${WORKER}/mcp`, {
+    headers: { Authorization: `Bearer ${access_token}` },
+  }), env);
+  assert.ok("auth" in authResult);
+  assert.deepEqual(
+    [...authResult.auth.props.accessibleAccountIds].sort((a, b) => a - b),
+    [501, 601, 701],
+  );
+});
+
+test("callback answers 502 when the GitHub code exchange or the profile fetch fails", async () => {
+  const failures: Array<{ name: string; handler: FetchHandler }> = [
+    {
+      name: "code exchange non-2xx",
+      handler: (req) => req.url === "https://github.com/login/oauth/access_token"
+        ? new Response("upstream down", { status: 500 })
+        : new Response("unexpected", { status: 599 }),
+    },
+    {
+      name: "code exchange error body",
+      handler: (req) => req.url === "https://github.com/login/oauth/access_token"
+        ? new Response(JSON.stringify({ error: "bad_verification_code", error_description: "The code is incorrect." }),
+          { status: 200, headers: { "Content-Type": "application/json" } })
+        : new Response("unexpected", { status: 599 }),
+    },
+    {
+      name: "profile fetch failure",
+      handler: (req) => {
+        if (req.url === "https://github.com/login/oauth/access_token") {
+          return new Response(JSON.stringify({ access_token: "ghu_x", token_type: "bearer" }),
+            { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (req.url === "https://api.github.com/user") return new Response("nope", { status: 401 });
+        return new Response("unexpected", { status: 599 });
+      },
+    },
+  ];
+
+  for (const { name, handler } of failures) {
+    const env = makeEnv();
+    const clientId = await registerClient(env);
+    const started = await startAuth(env, clientId);
+    const { binding } = await consentWithCode(env, started);
+    fetchHandler = handler;
+    const res = await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`, binding);
+    assert.equal(res!.status, 502, name);
+    assert.match(res!.headers.get("Content-Type") ?? "", /text\/html/, name);
+  }
+});
+
 // ── Unknown / missing Bearer ─────────────────────────────────────────
 
 test("authenticateApiRequest rejects missing Bearer", async () => {
@@ -724,6 +787,75 @@ test("refresh_token rotation invalidates the previous access and refresh tokens"
     env,
   );
   assert.ok("auth" in fresh);
+});
+
+// ── Token lifetimes ──────────────────────────────────────────────────
+
+/** Run `fn` with the clock moved `seconds` ahead of the real one. */
+async function withClockAhead<T>(seconds: number, fn: () => Promise<T>): Promise<T> {
+  const realNow = Date.now;
+  const offset = seconds * 1000;
+  Date.now = () => realNow.call(Date) + offset;
+  try {
+    return await fn();
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+
+test("access tokens live 1 hour and refresh tokens 30 days, for issued and rotated pairs alike", async () => {
+  const env = makeEnv();
+  const clientId = await registerClient(env);
+  const bearer = (token: string) => authenticateApiRequest(new Request(`${WORKER}/mcp`, {
+    headers: { Authorization: `Bearer ${token}` },
+  }), env);
+  const refresh = (token: string) => handleOAuthRequest(formRequest(`${WORKER}/oauth/token`, {
+    grant_type: "refresh_token",
+    refresh_token: token,
+    client_id: clientId,
+  }), env);
+
+  // The poll response states the 1-hour lifetime.
+  stubGitHub({ id: 801, login: "lifetime" }, []);
+  const started = await startAuth(env, clientId);
+  const { binding } = await consentWithCode(env, started);
+  await callback(env, `code=dummy-code&state=${encodeURIComponent(started.state)}`, binding);
+  const pollRes = await poll(env, clientId, started.state, started.verifier);
+  const issued = await pollRes!.json() as { access_token: string; refresh_token: string; expires_in: number };
+  assert.ok(issued.expires_in <= HOUR && issued.expires_in >= HOUR - 5, `expires_in=${issued.expires_in}`);
+
+  // Access token: valid just before 1 hour, refused at 1 hour.
+  assert.ok("auth" in await withClockAhead(HOUR - 10, () => bearer(issued.access_token)));
+  const expired = await withClockAhead(HOUR, () => bearer(issued.access_token));
+  assert.ok("response" in expired);
+  assert.equal(expired.response.status, 401);
+  assert.equal((await expired.response.json() as { error: string }).error, "invalid_token");
+
+  // Refresh token: refused at 30 days.
+  const late = await withClockAhead(30 * DAY, () => refresh(issued.refresh_token));
+  assert.equal(late!.status, 400);
+  assert.equal((await late!.json() as { error: string }).error, "invalid_grant");
+
+  // A second user's refresh token still works just before 30 days, and the
+  // rotated pair carries the same lifetimes from the moment of rotation.
+  const second = await onboardUser(env, clientId, { id: 802, login: "lifetime2" }, []);
+  const rotatedAt = 30 * DAY - 60;
+  const rotRes = await withClockAhead(rotatedAt, () => refresh(second.refresh_token));
+  assert.equal(rotRes!.status, 200);
+  const rotated = await rotRes!.json() as { access_token: string; refresh_token: string; expires_in: number };
+  assert.equal(rotated.expires_in, HOUR);
+  assert.ok("auth" in await withClockAhead(rotatedAt + HOUR - 10, () => bearer(rotated.access_token)));
+  assert.ok("response" in await withClockAhead(rotatedAt + HOUR, () => bearer(rotated.access_token)));
+  const rotatedAgainAt = rotatedAt + 30 * DAY - 60;
+  const rotatedInTime = await withClockAhead(rotatedAgainAt, () => refresh(rotated.refresh_token));
+  assert.equal(rotatedInTime!.status, 200);
+  const rotatedAgain = await rotatedInTime!.json() as { refresh_token: string };
+  const rotatedLate = await withClockAhead(rotatedAgainAt + 30 * DAY, () => refresh(rotatedAgain.refresh_token));
+  assert.equal(rotatedLate!.status, 400);
+  assert.equal((await rotatedLate!.json() as { error: string }).error, "invalid_grant");
 });
 
 // ── Process-restart token persistence ────────────────────────────────
