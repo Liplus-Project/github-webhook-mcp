@@ -48,8 +48,8 @@
 
 CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm test` で実行する（`.github/workflows/ci.yml`）。テスト名中の `${label}` は CI では `published bridge` になる。
 
-- **R-1** — `workers/store.test.ts`「flips processed so a within-retention event drops out of pending but remains fetchable by id, returning purged=0」。`get_pending_status` が消費しないことと接続状態との組み合わせは未。
-- **R-2** — 未。
+- **R-1** — `workers/store.test.ts`「flips processed so a within-retention event drops out of pending but remains fetchable by id, returning purged=0」、`workers/polling-flow.test.ts`「get_pending_status keeps the count across repeated calls with and without a channel client; only mark_processed lowers it」。
+- **R-2** — `workers/polling-flow.test.ts`「status -> list -> get_event for one -> batched mark_processed leaves zero pending, including events whose body was never fetched」。
 - **R-3** — `get-pending-status-decision-shape.test.mjs`「wraps non-empty pending payload as UserPromptSubmit decision JSON」「falls back to truncated raw text when remote payload is not JSON」「passes result through untouched when content is missing or non-text」「preserves sibling result fields like isError when wrapping」、`observer.test.mjs`「normal published bridge retains hook wrapping and does not advertise observer」。
 - **R-4** — `get-pending-status-decision-shape.test.mjs`「returns zero-pending payload untouched (empty silent, #221)」。
 - **R-5** — `observer.test.mjs`「`${label}: observer metadata and raw nonzero/zero result; get_event remains available`」「normal published bridge retains hook wrapping and does not advertise observer」。
