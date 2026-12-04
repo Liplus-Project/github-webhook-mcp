@@ -171,14 +171,7 @@ Observer mode は既存の有効な保存 access token のみ使用する。toke
 
 ### F5. チャンネル通知（ローカルブリッジ）
 
-| ID | 要件 |
-|----|------|
-| F5.1 | ローカルブリッジが Claude Code の `claude/channel` experimental capability を宣言する |
-| F5.2 | Worker の SSE エンドポイントに接続し、新規イベント検出時に `notifications/claude/channel` を送信する |
-| F5.3 | 通知内容はイベントサマリー（type, repo, action, title, sender）を含む |
-| F5.4 | `meta` フィールドに `chat_id`, `message_id`, `user`, `ts` を付与する |
-| F5.5 | `WEBHOOK_CHANNEL=0` 環境変数でチャンネル通知を無効化できる（デフォルト: 有効） |
-| F5.6 | チャンネル通知は one-way（読み取り専用）で、reply tool は提供しない |
+要求ページ [requirements/channel-notification.ja.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/channel-notification.ja.md) に移した。
 
 ### F6. 推奨ポーリングフロー
 
