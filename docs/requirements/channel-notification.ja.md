@@ -17,7 +17,7 @@ Webhook イベントが Worker に届いたとき、ローカルブリッジが�
 - **R-6 observer での認証失敗** — `WEBHOOK_OBSERVER=1` のプロセスでは、WebSocket の認証が拒否された（HTTP 401、close code `1008` / `4401`）か保存 token が期限切れのとき、再接続を止め、refresh もブラウザ起動もしない。次にツール呼び出しが成功した時点で接続を再開する。
 - **R-7 取りこぼしの扱い** — チャンネルは配送を保証しない。切断中に届いたイベントは再接続後に送り直さない。そのイベントは Worker に未処理として残り、ポーリング用ツール（F6）で取得できる。
 
-## 場面
+## 適用範囲
 
 - Claude Code CLI のセッションが、このブリッジをチャンネルとして読み込んで起動したとき（`claude --dangerously-load-development-channels server:github-webhook-mcp`）。
 - Claude Desktop / Codex はチャンネルを受け取らないため、`WEBHOOK_CHANNEL=0` で使う。
