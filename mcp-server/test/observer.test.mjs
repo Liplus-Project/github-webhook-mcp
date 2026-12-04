@@ -303,3 +303,17 @@ test("normal published bridge retains hook wrapping and does not advertise obser
   f.state.count = 0;
   assert.deepEqual(await f.call(), toolResult(raw(0)));
 });
+
+test("normal published bridge forwards non-status tools unchanged and reports an unreachable worker as a tool error", async (t) => {
+  const f = await fixture(t, { observer: false, tokens: valid() });
+  for (const [name, args] of [["get_event", { event_id: "event-1" }], ["list_pending_events", { limit: 5 }], ["mark_processed", { event_ids: ["event-1"] }]]) {
+    assert.deepEqual(await f.call(name, args), toolResult({ event_id: "event-1", payload: { action: "opened" } }));
+    assert.deepEqual(f.state.calls.at(-1).tool, name);
+    assert.deepEqual(f.state.calls.at(-1).args, args);
+  }
+  f.state.failure = true;
+  const result = await f.call("get_event", { event_id: "event-1" });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /^Failed to reach worker: \S/);
+  assert.equal(result.structuredContent, undefined);
+});

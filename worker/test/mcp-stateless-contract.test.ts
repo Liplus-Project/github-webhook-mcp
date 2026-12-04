@@ -271,3 +271,133 @@ test("foreground options reach every store and preserve the merged count/list po
     assert.equal(invalid.isError, true);
   } finally { await remote.reset(); }
 });
+
+/**
+ * A WEBHOOK_STORE binding whose stubs answer from `answer(store, request)` and
+ * record every request reaching a store. Recording at the stub is what shows
+ * whether a call reached any store at all.
+ */
+function routedEnv(
+  answer: (store: string, url: URL, body: unknown) => unknown,
+  reached: Array<{ store: string; path: string }>,
+) {
+  const namespace = {
+    idFromName: (name: string) => ({ name }),
+    get: (id: { name: string }) => ({
+      async fetch(req: Request) {
+        const url = new URL(req.url);
+        reached.push({ store: id.name, path: url.pathname });
+        const raw = req.method === "POST" ? await req.text() : "";
+        const data = answer(id.name, url, raw ? JSON.parse(raw) : undefined);
+        return data instanceof Response ? data : Response.json(data);
+      },
+    }),
+  };
+  return { WEBHOOK_STORE: namespace } as never;
+}
+
+function bridgeFor(env: never) {
+  return createRemoteClient({
+    workerUrl: ENDPOINT,
+    clientVersion: "0.0.0-test",
+    fetch: fetchInto(workerHandler(env)),
+  });
+}
+
+type ToolResult = { isError?: boolean; content: Array<{ type: string; text: string }> };
+
+test("list_pending_events merges every store newest-first and cuts at limit after the merge", async () => {
+  const reached: Array<{ store: string; path: string }> = [];
+  // Interleaved timestamps: neither store's list alone is the answer.
+  const byStore: Record<string, Array<{ id: string; type: string; received_at: string }>> = {
+    "store-4242": [
+      { id: "p4", type: "issues", received_at: "2026-02-04T00:00:00.000Z" },
+      { id: "p2", type: "issues", received_at: "2026-02-02T00:00:00.000Z" },
+    ],
+    "store-99": [
+      { id: "o5", type: "push", received_at: "2026-02-05T00:00:00.000Z" },
+      { id: "o3", type: "push", received_at: "2026-02-03T00:00:00.000Z" },
+      { id: "o1", type: "push", received_at: "2026-02-01T00:00:00.000Z" },
+    ],
+  };
+  const remote = bridgeFor(
+    routedEnv((store, url) => byStore[store].slice(0, Number(url.searchParams.get("limit"))), reached),
+  );
+  try {
+    const client = await remote.getClient();
+    const ids = async (args: Record<string, unknown>) =>
+      JSON.parse(((await client.callTool({ name: "list_pending_events", arguments: args })) as ToolResult).content[0].text)
+        .map((e: { id: string }) => e.id);
+
+    assert.deepEqual(await ids({}), ["o5", "p4", "o3", "p2", "o1"]);
+    assert.deepEqual(await ids({ limit: 3 }), ["o5", "p4", "o3"]);
+    assert.deepEqual([...new Set(reached.map((r) => r.store))].sort(), ["store-4242", "store-99"]);
+  } finally {
+    await remote.reset();
+  }
+});
+
+test("get_event answers isError with the id when no store has it, and the body from whichever store does", async () => {
+  const reached: Array<{ store: string; path: string }> = [];
+  const event = { id: "org-evt", type: "issues", processed: true, payload: { action: "closed" } };
+  const remote = bridgeFor(
+    routedEnv((store, url) =>
+      store === "store-99" && url.searchParams.get("id") === "org-evt"
+        ? event
+        : new Response("not found", { status: 404 }),
+    reached),
+  );
+  try {
+    const client = await remote.getClient();
+    const found = (await client.callTool({ name: "get_event", arguments: { event_id: "org-evt" } })) as ToolResult;
+    assert.notEqual(found.isError, true);
+    assert.deepEqual(JSON.parse(found.content[0].text), event);
+
+    const missing = (await client.callTool({ name: "get_event", arguments: { event_id: "nope" } })) as ToolResult;
+    assert.equal(missing.isError, true);
+    assert.equal(missing.content[0].text, "Event nope not found");
+  } finally {
+    await remote.reset();
+  }
+});
+
+test("mark_processed without event_id or event_ids is a tool error that reaches no store", async () => {
+  const reached: Array<{ store: string; path: string }> = [];
+  const remote = bridgeFor(routedEnv(() => ({ success: true }), reached));
+  try {
+    const client = await remote.getClient();
+    const result = (await client.callTool({ name: "mark_processed", arguments: {} })) as ToolResult;
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "mark_processed requires event_id or event_ids");
+    assert.deepEqual(reached, []);
+  } finally {
+    await remote.reset();
+  }
+});
+
+test("mark_processed rejects an empty id, an empty array and 101 ids at argument validation", async () => {
+  const reached: Array<{ store: string; path: string }> = [];
+  const remote = bridgeFor(
+    routedEnv((_store, _url, body) => {
+      const ids = (body as { event_ids: string[] }).event_ids;
+      return { results: ids.map((event_id) => ({ event_id, success: true })), purged: 0 };
+    }, reached),
+  );
+  try {
+    const client = await remote.getClient();
+    const hundred = Array.from({ length: 100 }, (_, i) => `e${i}`);
+    for (const event_ids of [["a", ""], [], [...hundred, "e100"]]) {
+      const result = (await client.callTool({ name: "mark_processed", arguments: { event_ids } })) as ToolResult;
+      assert.equal(result.isError, true, `${event_ids.length} ids should be rejected`);
+      assert.deepEqual(reached, [], `${event_ids.length} ids reached a store`);
+    }
+
+    // The boundary itself is accepted: 100 ids reach the stores.
+    const ok = (await client.callTool({ name: "mark_processed", arguments: { event_ids: hundred } })) as ToolResult;
+    assert.notEqual(ok.isError, true);
+    assert.equal(JSON.parse(ok.content[0].text).marked, 100);
+    assert.ok(reached.length > 0);
+  } finally {
+    await remote.reset();
+  }
+});
