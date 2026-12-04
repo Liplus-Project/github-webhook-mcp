@@ -17,7 +17,7 @@ When a webhook event reaches the Worker, the local bridge pushes it into the Cla
 - **R-6 Authentication failure under observer** — In a process with `WEBHOOK_OBSERVER=1`, when the WebSocket authentication is rejected (HTTP 401, close code `1008` / `4401`) or the saved token has expired, the bridge stops reconnecting and starts neither a refresh nor a browser. It resumes the connection when a tool call next succeeds.
 - **R-7 Missed events** — The channel does not guarantee delivery. Events that arrive while disconnected are not resent after reconnecting. They stay unprocessed on the Worker and can be fetched with the polling tools (F6).
 
-## Situation
+## Scope
 
 - A Claude Code CLI session started with this bridge loaded as a channel (`claude --dangerously-load-development-channels server:github-webhook-mcp`).
 - Claude Desktop and Codex do not receive channels; run them with `WEBHOOK_CHANNEL=0`.
