@@ -1,0 +1,50 @@
+# Real-time delivery
+
+## Purpose
+
+Push an event's summary to connected clients the moment the event is stored, so a client learns of it without waiting for a poll.
+
+## Requirements
+
+- **R-1 Connection** — The Worker accepts delivery connections at `GET /events`: over WebSocket for a WebSocket upgrade request, otherwise over SSE (`text/event-stream`).
+  - `Authorization: Bearer <access_token>` is required; when missing or invalid the Worker returns `401` (OAuth authentication R-10).
+  - Together with `/mcp`, more than 120 requests per minute from one IP get `429` with `Retry-After: 60`.
+- **R-2 Connection confirmation** — Right after connecting, the first message is `{"status": "connected"}`. When the token can read several accounts, a single `{"status": "connected", "stores": <account count>}` is sent instead. SSE for a single account adds a `hint` recommending WebSocket.
+- **R-3 Delivery** — Each time an event is stored, every connected client that can read that account receives one `{"event_id", "type", "summary"}`. `summary` has the shape of the summary in MCP tools R-5.
+  - One connection receives the events of every account the token can read.
+  - The hiding of intermediate runs in MCP tools R-4 does not apply.
+- **R-4 Keep-alive** — Over WebSocket, when the client sends `ping` the Worker answers `{"pong": <time>}`. Over SSE, the Worker sends `{"heartbeat": <time>}` every 30 seconds.
+- **R-5 Disconnect** — When a client goes away, delivery to it stops, and the upstream connections for its accounts are closed.
+- **R-6 No delivery guarantee** — Events stored while a client is disconnected, or before it reconnects, are not resent later. They stay unprocessed and can be fetched by polling (Polling).
+  - WebSocket delivery continues across store hibernation. SSE can miss events that arrive while the store hibernates or is evicted.
+
+## Scope
+
+- The Worker's `/events`. The main client is the local bridge's channel notification (`channel-notification.md`), which uses WebSocket.
+- Delivery exists for speed of notice; polling is the authoritative way to receive.
+
+## Pass conditions
+
+- **R-1** — An upgrade request with a token opens a WebSocket, and a GET with a token returns SSE. A request without a token gets `401`.
+- **R-2** — The first message after opening is the confirmation above; with a token that can read two accounts, exactly one confirmation with `stores: 2` arrives.
+- **R-3** — Storing one event while connected delivers exactly one message with its summary. `requested` / `in_progress` `workflow_run` events are delivered too. With two accounts, an event stored in either arrives on the same connection.
+- **R-4** — Sending `ping` over WebSocket returns `pong`. Over SSE a heartbeat arrives every 30 seconds.
+- **R-5** — With one client gone, delivery to the remaining clients continues.
+- **R-6** — An event stored during a disconnect does not arrive after reconnecting, and `list_pending_events` returns it as unprocessed.
+
+## Verification
+
+CI runs `worker/test/` with `npm test` (`.github/workflows/ci.yml`).
+
+- **R-1** — None.
+- **R-2** — None.
+- **R-3** — `workers/store.test.ts` "broadcasts workflow intermediate actions even when the foreground hides them" (WebSocket, one account). SSE and several accounts: none.
+- **R-4** — None. In operation, observable as the bridge's connection staying up while it sends `ping` every 25 seconds.
+- **R-5** — None.
+- **R-6** — None.
+
+## Implementation
+
+- [worker/src/store.ts](../../worker/src/store.ts) — accepting connections, sending on store, answering ping, heartbeat
+- [worker/src/index.ts](../../worker/src/index.ts) — authentication of `/events`, merging several accounts
+- [shared/src/summarize.ts](../../shared/src/summarize.ts) — building the summary

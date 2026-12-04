@@ -1,0 +1,48 @@
+# イベントの保存
+
+## 目的
+
+受け取った Webhook イベントを、エージェントが処理済みにするまで失わずにアカウントごとに保持し、処理済みと放置されたイベントは期限を過ぎたら消して保存量を抑える。
+
+## 要求
+
+- **R-1 アカウントごとの保存** — イベントは送信元アカウントの保存先（アカウントごとに 1 つ）に保存する。各イベントは次を持つ。
+  - `id`（Webhook 受信 R-1 のイベント ID）、`type`、`received_at`（Worker が受け取った時刻、ISO 8601）、`processed`（受け取り時は `false`）、`payload`（Webhook の本文そのもの）
+  - `trigger_status`、`last_triggered_at`（予約。現在は常に `null`）
+- **R-2 同じ ID の再受信** — すでにある ID のイベントを受け取ったら、重複させずに前の記録を新しい内容で置き換える。置き換えた記録は未処理に戻る。
+- **R-3 処理済みの印** — 処理済みにしたイベントは未処理の集計と一覧から外れるが、消えるまでは ID で取り出せる。
+- **R-4 処理済みの削除** — `received_at` が `PURGE_AFTER_DAYS` 日（既定 3）より古い処理済みイベントを、処理済みにする呼び出しのたびに 1 回と、定期の掃除（R-5）で消す。基準は処理した時刻ではなく受け取った時刻とする。`0` なら処理済みはすべて消す。
+- **R-5 定期の掃除** — 保存先は 1 日ごとに掃除を走らせ、R-4 の処理済みイベントと、`received_at` が `UNPROCESSED_PURGE_AFTER_DAYS` 日（既定 90）より古い未処理イベントを消す。掃除は保存先への最初の要求で予約され、走るたびに次の回を予約するので、誰も処理済みにしないアカウントでも止まらない。`0` なら未処理はすべて消す。
+- **R-6 保持日数の読み方** — `PURGE_AFTER_DAYS` / `UNPROCESSED_PURGE_AFTER_DAYS` が未設定・数値でない・負のときは既定値を使う。未処理の保持を処理済みより長くするのは、まだ誰も見ていないイベントを早く消さないためである。
+
+## 適用範囲
+
+- Worker の保存先（Durable Object の SQLite、アカウントごとに 1 インスタンス）。保持日数は `worker/wrangler.toml` の `[vars]` で設定する。
+- 掃除は古さだけを縛り、量は縛らない。受信が多く誰も処理しないアカウントは、90 日以内でも Durable Object の容量の上限に先に達しうる。量の上限はこの機能に含まない。
+
+## 合格条件
+
+- **R-1** — 受け取ったイベントを ID で取り出すと、上の項目がそろい、`payload` が送られた本文と一致し、`processed` が `false` である。別アカウントのイベントは見えない。
+- **R-2** — 同じ ID を 2 回受け取っても未処理は 1 件のままで、種類と受信時刻は後の内容になる。処理済みにした ID を再び受け取ると未処理に戻る。
+- **R-3** — 保持期間内のイベントを処理済みにすると未処理の集計から外れ、ID では `processed: true` で取り出せる。
+- **R-4** — 保持期間を過ぎた処理済みイベントは、次に処理済みにする呼び出しで消え、その件数が `purged` に入る。同じ古さの未処理イベントは消えない。
+- **R-5** — 誰も処理済みにしなくても、91 日前の未処理イベントと 4 日前の処理済みイベントが掃除で消え、期間内のものは両方とも残る。掃除の後には次の掃除が予約されている。
+  - 失敗時: 掃除の後で予約が無い状態にならない。
+- **R-6** — 保持日数に `abc` や `-1` を入れても既定の 3 日 / 90 日で消える。
+
+## 確認方法
+
+CI テストは `worker/test/` が `npm test` で実行する（`.github/workflows/ci.yml`）。
+
+- **R-1** — `workers/store.test.ts`「returns the full event when found」「returns full WebhookEvent records with parsed payload, newest-first」。アカウントごとの分離は未。
+- **R-2** — `workers/store.test.ts`「stores idempotently on id (INSERT OR REPLACE): re-ingesting the same id does not duplicate」。処理済みが未処理に戻ることは未。
+- **R-3** — `workers/store.test.ts`「flips processed so a within-retention event drops out of pending but remains fetchable by id, returning purged=0」。
+- **R-4** — `workers/store.test.ts`「deletes processed events older than the retention window and reports the purged count」「keeps unprocessed events regardless of age」「runs the retention purge once for the whole batch」。
+- **R-5** — `workers/store.test.ts`「purges UNPROCESSED events older than UNPROCESSED_PURGE_AFTER_DAYS (default 90)」「keeps UNPROCESSED events within the 90-day window」「purges PROCESSED events older than PURGE_AFTER_DAYS (default 3) in the same sweep — no mark_processed call required」「sweeps processed (>3d) and unprocessed (>90d) together while keeping in-window rows of both classes」「arms a sweep alarm on first request and reschedules after the alarm fires」「alarm() sweeps overdue rows when no consumer ever calls mark_processed」。
+- **R-6** — 未。
+
+## 実現
+
+- [worker/src/store.ts](../../worker/src/store.ts) — 保存、処理済みの印、削除と定期の掃除
+- [shared/src/types.ts](../../shared/src/types.ts) — イベントの型
+- [worker/wrangler.toml](../../worker/wrangler.toml) — 保持日数の設定
