@@ -37,13 +37,13 @@ Webhook イベントが Worker に届いたとき、ローカルブリッジが�
 
 CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm test` で実行する（`.github/workflows/ci.yml`）。テスト名中の `${label}` は CI では `published bridge` になる。
 
-- **R-1** — 未。
-- **R-2** — `observer.test.mjs` 「`${label}: simultaneous status calls share one in-flight WebSocket`」（observer プロセスでの同時呼び出し）。起動時に token の有無で接続を始めるかどうか、observer でないプロセスでの挙動は未。
-- **R-3** — Worker 側の送出は `worker/test/workers/store.test.ts` 「broadcasts workflow intermediate actions even when the foreground hides them」。ブリッジ側は `observer.test.mjs` 「`${label}: WS ${rejection} stops auth retry and later external login restores notifications`」が通知 1 通の到達を見る。本文と `meta` の形、流さないメッセージの扱いは未。
-- **R-4** — 未。
-- **R-5** — 未。運用ではブリッジの stderr に出る `WebSocket: retrying in Ns (attempt n)` と `WebSocket: connected` で観測できる。
+- **R-1** — `channel-notification.test.mjs` 「`channel R-1: WEBHOOK_CHANNEL ${name} declares claude/channel and one-way instructions`」（`${name}` は `unset` / `1`）、「channel R-1: WEBHOOK_CHANNEL 0 declares neither and never requests an /events upgrade」。
+- **R-2** — `channel-notification.test.mjs` 「channel R-2: a token saved before start opens one connection without any tool call」「channel R-2: with no token at start, the first successful tool calls open exactly one connection」（通常プロセス）、`observer.test.mjs` 「`${label}: simultaneous status calls share one in-flight WebSocket`」（observer プロセスでの同時呼び出し）。
+- **R-3** — Worker 側の送出は `worker/test/workers/store.test.ts` 「broadcasts workflow intermediate actions even when the foreground hides them」。ブリッジ側は `channel-notification.test.mjs` 「channel R-3: one notification per summary in the stated body and meta shape; other messages are dropped」。
+- **R-4** — `channel-notification.test.mjs` 「channel R-4: tools/list offers no reply tool」。
+- **R-5** — `channel-notification.test.mjs` 「channel R-5: retries back off 1, 2, 4 ... capped at 60 s, reconnect delivers, and the delay resets to 1 s」（25 秒ごとの ping を含む）、「`channel R-5: close code ${code} drops the held token and reconnects with a freshly read one`」（`${code}` は `1008` / `4401`）。テストはブリッジが要求する待ち時間をそのまま記録し、実際の待ちだけを 1/100 に縮めて走らせる。運用ではブリッジの stderr に出る `WebSocket: retrying in Ns (attempt n)` と `WebSocket: connected` で観測できる。
 - **R-6** — `observer.test.mjs` 「`${label}: WS ${rejection} stops auth retry and later external login restores notifications`」（401 / 1008 / 4401）、「`${label}: expired token on WS reconnect causes no refresh/browser`」、「`${label}: initial expired token does not start WS or refresh`」。
-- **R-7** — 未。Worker 側で未処理のイベントが一覧に残ることは F2 のテスト（`store.test.ts` 「returns summaries newest-first, honors limit, and excludes processed events」）が見るが、切断と組み合わせた確認は無い。
+- **R-7** — Worker 側は `worker/test/workers/event-stream.test.ts` 「does not send an event stored while disconnected after reconnecting; it stays pending for polling」（切断中に受け取ったイベントが再接続後に届かず、`list_pending_events` で未処理として返る）。ブリッジ側は `channel-notification.test.mjs` 「channel R-7: after a reconnect the bridge asks for no replay and replays nothing itself」。
 
 ## 実現
 
