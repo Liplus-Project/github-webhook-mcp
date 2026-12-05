@@ -57,6 +57,6 @@ CI runs `mcp-server/test/` with `node --test` and `worker/test/` with `npm test`
 
 ## Implementation
 
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) — shaping for hooks, observer mode and its authentication
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — the development bridge (has observer mode, does no hook shaping)
-- [worker/src/mcp.ts](../../worker/src/mcp.ts) — the tools themselves
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) — shaping for hooks, observer mode and its authentication
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — the development bridge (has observer mode, does no hook shaping)
+- [worker/src/mcp.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/mcp.ts) — the tools themselves

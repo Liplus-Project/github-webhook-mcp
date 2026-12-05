@@ -119,12 +119,12 @@ CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm t
 
 ## 実現
 
-- [worker/src/oauth.ts](../../worker/src/oauth.ts) — メタデータ、登録、要求の開始、同意画面、GitHub からの戻り、token の発行と refresh、API の認可
-- [worker/src/oauth-store.ts](../../worker/src/oauth-store.ts) — クライアント・要求・token・grant・CIMD キャッシュの記録と寿命
-- [worker/src/client-metadata.ts](../../worker/src/client-metadata.ts) — CIMD の URL 検証・取得・文書検証・ブリッジ用の文書
-- [worker/src/rate-limit.ts](../../worker/src/rate-limit.ts) — CIMD 取得の頻度制限
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) — 配布するブリッジのサインイン、token の保持と更新、認証が要るときの応答
-- [mcp-server/server/oauth-client.js](../../mcp-server/server/oauth-client.js) — クライアントの選び方
-- [mcp-server/server/web-auth-security.js](../../mcp-server/server/web-auth-security.js) — 接続先の検査、要求の開始、ブラウザの起動
-- [mcp-server/server/web-auth-coordinator.js](../../mcp-server/server/web-auth-coordinator.js) — プロセス間の調停
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — 開発用のブリッジ
+- [worker/src/oauth.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/oauth.ts) — メタデータ、登録、要求の開始、同意画面、GitHub からの戻り、token の発行と refresh、API の認可
+- [worker/src/oauth-store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/oauth-store.ts) — クライアント・要求・token・grant・CIMD キャッシュの記録と寿命
+- [worker/src/client-metadata.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/client-metadata.ts) — CIMD の URL 検証・取得・文書検証・ブリッジ用の文書
+- [worker/src/rate-limit.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/rate-limit.ts) — CIMD 取得の頻度制限
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) — 配布するブリッジのサインイン、token の保持と更新、認証が要るときの応答
+- [mcp-server/server/oauth-client.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/oauth-client.js) — クライアントの選び方
+- [mcp-server/server/web-auth-security.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/web-auth-security.js) — 接続先の検査、要求の開始、ブラウザの起動
+- [mcp-server/server/web-auth-coordinator.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/web-auth-coordinator.js) — プロセス間の調停
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — 開発用のブリッジ

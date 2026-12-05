@@ -45,6 +45,6 @@ CI テストは `worker/test/` が `npm test` で実行する（`.github/workflo
 
 ## 実現
 
-- [worker/src/store.ts](../../worker/src/store.ts) — 接続の受け付け、保存時の送出、ping への応答、heartbeat
-- [worker/src/index.ts](../../worker/src/index.ts) — `/events` の認証、複数アカウントのまとめ
-- [shared/src/summarize.ts](../../shared/src/summarize.ts) — 概要の組み立て
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — 接続の受け付け、保存時の送出、ping への応答、heartbeat
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — `/events` の認証、複数アカウントのまとめ
+- [shared/src/summarize.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/summarize.ts) — 概要の組み立て

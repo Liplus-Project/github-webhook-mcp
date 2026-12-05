@@ -43,6 +43,6 @@ CI テストは `worker/test/` が `npm test` で実行する（`.github/workflo
 
 ## 実現
 
-- [worker/src/store.ts](../../worker/src/store.ts) — 保存、処理済みの印、削除と定期の掃除
-- [shared/src/types.ts](../../shared/src/types.ts) — イベントの型
-- [worker/wrangler.toml](../../worker/wrangler.toml) — 保持日数の設定
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — 保存、処理済みの印、削除と定期の掃除
+- [shared/src/types.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/types.ts) — イベントの型
+- [worker/wrangler.toml](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/wrangler.toml) — 保持日数の設定

@@ -45,6 +45,6 @@ CI runs `worker/test/` with `npm test` (`.github/workflows/ci.yml`).
 
 ## Implementation
 
-- [worker/src/store.ts](../../worker/src/store.ts) — accepting connections, sending on store, answering ping, heartbeat
-- [worker/src/index.ts](../../worker/src/index.ts) — authentication of `/events`, merging several accounts
-- [shared/src/summarize.ts](../../shared/src/summarize.ts) — building the summary
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — accepting connections, sending on store, answering ping, heartbeat
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — authentication of `/events`, merging several accounts
+- [shared/src/summarize.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/summarize.ts) — building the summary

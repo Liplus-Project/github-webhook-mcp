@@ -67,10 +67,10 @@ CI runs `mcp-server/test/` with `node --test` and `worker/test/` with `npm test`
 
 ## Implementation
 
-- [worker/src/mcp.ts](../../worker/src/mcp.ts) — tool definitions and merging across stores
-- [worker/src/mark-results.ts](../../worker/src/mark-results.ts) — per-ID verdicts of a batch mark
-- [worker/src/store.ts](../../worker/src/store.ts) — counts, lists, retrieval, processed mark
-- [worker/src/index.ts](../../worker/src/index.ts) — pinning the revision on `/mcp`, passing the readable scope from the token
-- [shared/src/summarize.ts](../../shared/src/summarize.ts) — building the summary
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) / [mcp-server/server/remote-client.js](../../mcp-server/server/remote-client.js) — tool definitions and forwarding of the distributed bridge
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — the development bridge
+- [worker/src/mcp.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/mcp.ts) — tool definitions and merging across stores
+- [worker/src/mark-results.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/mark-results.ts) — per-ID verdicts of a batch mark
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — counts, lists, retrieval, processed mark
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — pinning the revision on `/mcp`, passing the readable scope from the token
+- [shared/src/summarize.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/summarize.ts) — building the summary
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) / [mcp-server/server/remote-client.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/remote-client.js) — tool definitions and forwarding of the distributed bridge
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — the development bridge

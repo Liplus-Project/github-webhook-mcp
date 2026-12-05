@@ -47,8 +47,8 @@ CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm t
 
 ## 実現
 
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) — 配布するブリッジ（capability 宣言、WebSocket 接続、通知の組み立て、再接続）
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — 開発用の TypeScript 版ブリッジ
-- [worker/src/index.ts](../../worker/src/index.ts) — `/events` の認証とルーティング
-- [worker/src/store.ts](../../worker/src/store.ts) — 接続中クライアントへのサマリー送出、ping への pong
-- [shared/src/summarize.ts](../../shared/src/summarize.ts) — イベントサマリーの組み立て
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) — 配布するブリッジ（capability 宣言、WebSocket 接続、通知の組み立て、再接続）
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — 開発用の TypeScript 版ブリッジ
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — `/events` の認証とルーティング
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — 接続中クライアントへのサマリー送出、ping への pong
+- [shared/src/summarize.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/summarize.ts) — イベントサマリーの組み立て

@@ -50,8 +50,8 @@ CI テストは `worker/test/` が `npm test` で実行する（`.github/workflo
 
 ## 実現
 
-- [worker/src/index.ts](../../worker/src/index.ts) — 受け口、検査の順序、テナント解決、保存への受け渡し
-- [worker/src/github-ip.ts](../../worker/src/github-ip.ts) — GitHub の送信元範囲の取得と照合
-- [worker/src/rate-limit.ts](../../worker/src/rate-limit.ts) — IP ごとの頻度制限、テナントのクォータ照会
-- [worker/src/signature.ts](../../worker/src/signature.ts) — 署名の照合
-- [worker/src/tenant.ts](../../worker/src/tenant.ts) — インストールとアカウントの対応、クォータの記録
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — 受け口、検査の順序、テナント解決、保存への受け渡し
+- [worker/src/github-ip.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/github-ip.ts) — GitHub の送信元範囲の取得と照合
+- [worker/src/rate-limit.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/rate-limit.ts) — IP ごとの頻度制限、テナントのクォータ照会
+- [worker/src/signature.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/signature.ts) — 署名の照合
+- [worker/src/tenant.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/tenant.ts) — インストールとアカウントの対応、クォータの記録

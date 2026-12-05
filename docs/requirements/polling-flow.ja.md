@@ -57,6 +57,6 @@ CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm t
 
 ## 実現
 
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) — フック向けの整形、observer モードと認証
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — 開発用のブリッジ（observer モードを持ち、フック向けの整形はしない）
-- [worker/src/mcp.ts](../../worker/src/mcp.ts) — ツール本体
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) — フック向けの整形、observer モードと認証
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — 開発用のブリッジ（observer モードを持ち、フック向けの整形はしない）
+- [worker/src/mcp.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/mcp.ts) — ツール本体

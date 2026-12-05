@@ -50,8 +50,8 @@ CI runs `worker/test/` with `npm test` (`.github/workflows/ci.yml`). `workers/we
 
 ## Implementation
 
-- [worker/src/index.ts](../../worker/src/index.ts) — endpoint, check order, tenant resolution, hand-off to storage
-- [worker/src/github-ip.ts](../../worker/src/github-ip.ts) — fetching and matching GitHub's source ranges
-- [worker/src/rate-limit.ts](../../worker/src/rate-limit.ts) — per-IP rate limit, tenant quota lookup
-- [worker/src/signature.ts](../../worker/src/signature.ts) — signature comparison
-- [worker/src/tenant.ts](../../worker/src/tenant.ts) — installation-to-account mapping, quota records
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — endpoint, check order, tenant resolution, hand-off to storage
+- [worker/src/github-ip.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/github-ip.ts) — fetching and matching GitHub's source ranges
+- [worker/src/rate-limit.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/rate-limit.ts) — per-IP rate limit, tenant quota lookup
+- [worker/src/signature.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/signature.ts) — signature comparison
+- [worker/src/tenant.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/tenant.ts) — installation-to-account mapping, quota records
