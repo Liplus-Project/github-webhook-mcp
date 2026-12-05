@@ -67,10 +67,10 @@ CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm t
 
 ## 実現
 
-- [worker/src/mcp.ts](../../worker/src/mcp.ts) — ツール定義と保存先のまとめ方
-- [worker/src/mark-results.ts](../../worker/src/mark-results.ts) — まとめて処理済みにしたときの ID ごとの判定
-- [worker/src/store.ts](../../worker/src/store.ts) — 集計・一覧・取り出し・処理済みの印
-- [worker/src/index.ts](../../worker/src/index.ts) — `/mcp` の版の固定と、token からの読める範囲の受け渡し
-- [shared/src/summarize.ts](../../shared/src/summarize.ts) — 概要の組み立て
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) / [mcp-server/server/remote-client.js](../../mcp-server/server/remote-client.js) — 配布するブリッジのツール定義と転送
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — 開発用のブリッジ
+- [worker/src/mcp.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/mcp.ts) — ツール定義と保存先のまとめ方
+- [worker/src/mark-results.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/mark-results.ts) — まとめて処理済みにしたときの ID ごとの判定
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — 集計・一覧・取り出し・処理済みの印
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — `/mcp` の版の固定と、token からの読める範囲の受け渡し
+- [shared/src/summarize.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/summarize.ts) — 概要の組み立て
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) / [mcp-server/server/remote-client.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/remote-client.js) — 配布するブリッジのツール定義と転送
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — 開発用のブリッジ

@@ -348,6 +348,10 @@ OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）�
 
 Node.js >= 20.0.0 が必要。
 
+## Wiki の鏡
+
+`docs/` 直下の `*.md` は GitHub Wiki へ同じ名前でそのまま写され、wiki は `docs/` の鏡になる。`docs/requirements/` の文書は、`docs/wiki/pages.tsv` に書いた名前（`requirements-<ファイル名>`）で写される。wiki のサイドバーの上側は `docs/wiki/_Sidebar-head.md` から写す。入れ子の文書から出るリンクと入れ子の文書へ向かうリンクは、wiki からも辿れるよう `https://github.com/Liplus-Project/github-webhook-mcp/blob/main/...` の絶対 URL で書く。入れ子の文書を足す・名前を変える・消すときは、同じ PR で `pages.tsv` と `_Sidebar-head.md` を合わせる。
+
 ## ファイル構成
 
 | パス | 用途 |

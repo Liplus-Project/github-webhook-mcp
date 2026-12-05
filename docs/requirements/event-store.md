@@ -43,6 +43,6 @@ CI runs `worker/test/` with `npm test` (`.github/workflows/ci.yml`).
 
 ## Implementation
 
-- [worker/src/store.ts](../../worker/src/store.ts) — storage, processed mark, deletion and periodic sweep
-- [shared/src/types.ts](../../shared/src/types.ts) — event types
-- [worker/wrangler.toml](../../worker/wrangler.toml) — retention settings
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — storage, processed mark, deletion and periodic sweep
+- [shared/src/types.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/types.ts) — event types
+- [worker/wrangler.toml](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/wrangler.toml) — retention settings

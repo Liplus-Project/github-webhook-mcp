@@ -119,12 +119,12 @@ CI runs `mcp-server/test/` with `node --test` and `worker/test/` with `npm test`
 
 ## Implementation
 
-- [worker/src/oauth.ts](../../worker/src/oauth.ts) — metadata, registration, request start, consent page, return from GitHub, token issue and refresh, API authorization
-- [worker/src/oauth-store.ts](../../worker/src/oauth-store.ts) — records and lifetimes of clients, requests, tokens, grants and the CIMD cache
-- [worker/src/client-metadata.ts](../../worker/src/client-metadata.ts) — CIMD URL validation, fetch, document validation, the bridge's document
-- [worker/src/rate-limit.ts](../../worker/src/rate-limit.ts) — rate limit on CIMD fetches
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) — sign-in, token keeping and renewal, and the response when authentication is needed, in the distributed bridge
-- [mcp-server/server/oauth-client.js](../../mcp-server/server/oauth-client.js) — choosing the client
-- [mcp-server/server/web-auth-security.js](../../mcp-server/server/web-auth-security.js) — destination checks, request start, browser launch
-- [mcp-server/server/web-auth-coordinator.js](../../mcp-server/server/web-auth-coordinator.js) — coordination across processes
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — the development bridge
+- [worker/src/oauth.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/oauth.ts) — metadata, registration, request start, consent page, return from GitHub, token issue and refresh, API authorization
+- [worker/src/oauth-store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/oauth-store.ts) — records and lifetimes of clients, requests, tokens, grants and the CIMD cache
+- [worker/src/client-metadata.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/client-metadata.ts) — CIMD URL validation, fetch, document validation, the bridge's document
+- [worker/src/rate-limit.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/rate-limit.ts) — rate limit on CIMD fetches
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) — sign-in, token keeping and renewal, and the response when authentication is needed, in the distributed bridge
+- [mcp-server/server/oauth-client.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/oauth-client.js) — choosing the client
+- [mcp-server/server/web-auth-security.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/web-auth-security.js) — destination checks, request start, browser launch
+- [mcp-server/server/web-auth-coordinator.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/web-auth-coordinator.js) — coordination across processes
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — the development bridge

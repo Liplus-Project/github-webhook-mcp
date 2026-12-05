@@ -1,0 +1,16 @@
+# Nested docs published to the Wiki. One row: repository path, tab, Wiki slug (optional third column: SHA-256 of an existing Wiki page to adopt).
+# Format: Liplus-Project/liplus-language skills/operations-on-wiki-sync/SKILL.md "Page map".
+docs/requirements/channel-notification.ja.md	requirements-channel-notification.ja
+docs/requirements/channel-notification.md	requirements-channel-notification
+docs/requirements/event-store.ja.md	requirements-event-store.ja
+docs/requirements/event-store.md	requirements-event-store
+docs/requirements/event-stream.ja.md	requirements-event-stream.ja
+docs/requirements/event-stream.md	requirements-event-stream
+docs/requirements/mcp-tools.ja.md	requirements-mcp-tools.ja
+docs/requirements/mcp-tools.md	requirements-mcp-tools
+docs/requirements/oauth.ja.md	requirements-oauth.ja
+docs/requirements/oauth.md	requirements-oauth
+docs/requirements/polling-flow.ja.md	requirements-polling-flow.ja
+docs/requirements/polling-flow.md	requirements-polling-flow
+docs/requirements/webhook-ingest.ja.md	requirements-webhook-ingest.ja
+docs/requirements/webhook-ingest.md	requirements-webhook-ingest

@@ -392,6 +392,10 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 | MCPB | Claude Desktop 向けローカルブリッジ配布 |
 | npx | CLI/Codex 向けローカルブリッジ配布 |
 
+## Wiki mirror
+
+`docs/` 直下の `*.md` は GitHub Wiki へ同じ名前でそのまま写され、wiki は `docs/` の鏡になる。`docs/requirements/` の文書は、`docs/wiki/pages.tsv` に書いた名前（`requirements-<ファイル名>`）で写される。wiki のサイドバーの上側は `docs/wiki/_Sidebar-head.md` から写す。入れ子の文書から出るリンクと入れ子の文書へ向かうリンクは、wiki からも辿れるよう `https://github.com/Liplus-Project/github-webhook-mcp/blob/main/...` の絶対 URL で書く。入れ子の文書を足す・名前を変える・消すときは、同じ PR で `pages.tsv` と `_Sidebar-head.md` を合わせる。
+
 ## Files
 
 | パス | 用途 |

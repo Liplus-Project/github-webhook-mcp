@@ -47,8 +47,8 @@ CI runs `mcp-server/test/` with `node --test` and `worker/test/` with `npm test`
 
 ## Implementation
 
-- [mcp-server/server/index.js](../../mcp-server/server/index.js) — the distributed bridge (capability declaration, WebSocket connection, notification assembly, reconnect)
-- [local-mcp/src/index.ts](../../local-mcp/src/index.ts) — the TypeScript development twin of the bridge
-- [worker/src/index.ts](../../worker/src/index.ts) — authentication and routing of `/events`
-- [worker/src/store.ts](../../worker/src/store.ts) — sending summaries to connected clients, pong on ping
-- [shared/src/summarize.ts](../../shared/src/summarize.ts) — building the event summary
+- [mcp-server/server/index.js](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/mcp-server/server/index.js) — the distributed bridge (capability declaration, WebSocket connection, notification assembly, reconnect)
+- [local-mcp/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/local-mcp/src/index.ts) — the TypeScript development twin of the bridge
+- [worker/src/index.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/index.ts) — authentication and routing of `/events`
+- [worker/src/store.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/worker/src/store.ts) — sending summaries to connected clients, pong on ping
+- [shared/src/summarize.ts](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/shared/src/summarize.ts) — building the event summary
