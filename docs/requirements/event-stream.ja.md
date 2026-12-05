@@ -36,12 +36,12 @@ Webhook イベントが保存された瞬間に、接続中のクライアント
 
 CI テストは `worker/test/` が `npm test` で実行する（`.github/workflows/ci.yml`）。
 
-- **R-1** — 未。
-- **R-2** — 未。
-- **R-3** — `workers/store.test.ts`「broadcasts workflow intermediate actions even when the foreground hides them」（アカウント 1 つの WebSocket）。SSE と複数アカウントは未。
-- **R-4** — 未。運用ではブリッジが 25 秒ごとに `ping` を送り続けても接続が切れないことで観測できる。
-- **R-5** — 未。
-- **R-6** — 未。
+- **R-1** — `workers/event-stream.test.ts`「opens a WebSocket for an upgrade request with a token」「answers SSE (text/event-stream) for a plain GET with a token」「answers 401 without a token or with an unknown token, for both forms」「answers 429 with Retry-After: 60 past 120 requests a minute from one IP, counted together with /mcp」。
+- **R-2** — `workers/event-stream.test.ts`「sends {status: connected} as the first WebSocket message for one account」「adds the WebSocket hint to the first SSE message for one account」「sends exactly one {status: connected, stores: 2} over WebSocket for a token reading two accounts」「sends exactly one {status: connected, stores: 2} over SSE for a token reading two accounts」。
+- **R-3** — `workers/store.test.ts`「broadcasts workflow intermediate actions even when the foreground hides them」。`workers/event-stream.test.ts`「sends one SSE message with the summary per stored event, workflow_run intermediates included」「delivers events of either of two accounts once each on one WebSocket connection」「delivers events of either of two accounts once each on one SSE connection」。
+- **R-4** — `workers/event-stream.test.ts`「answers a WebSocket ping with {pong: <time>}」「answers a WebSocket ping on a two-account connection」「schedules an SSE heartbeat every 30 seconds that sends {heartbeat: <time>}」（30 秒の間隔は保存先が設定するタイマーの値で確かめ、時間の経過は待たない）。
+- **R-5** — `workers/event-stream.test.ts`「keeps delivering to the remaining WebSocket client after another one closes」「keeps delivering to the remaining SSE client after another one disconnects」「closes the upstream connection to every account's store when a two-account WebSocket client closes」。複数アカウントの SSE で上流の接続を閉じることは未。
+- **R-6** — `workers/event-stream.test.ts`「does not send an event stored while disconnected after reconnecting; it stays pending for polling」（WebSocket）。
 
 ## 実現
 
