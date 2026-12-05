@@ -37,13 +37,13 @@ When a webhook event reaches the Worker, the local bridge pushes it into the Cla
 
 CI runs `mcp-server/test/` with `node --test` and `worker/test/` with `npm test` (`.github/workflows/ci.yml`). `${label}` in a test name is `published bridge` in CI.
 
-- **R-1** — None.
-- **R-2** — `observer.test.mjs` "`${label}: simultaneous status calls share one in-flight WebSocket`" (concurrent calls in an observer process). Whether startup connects depending on a saved token, and the behavior in a non-observer process: none.
-- **R-3** — Worker-side sending: `worker/test/workers/store.test.ts` "broadcasts workflow intermediate actions even when the foreground hides them". Bridge side: `observer.test.mjs` "`${label}: WS ${rejection} stops auth retry and later external login restores notifications`" checks that one notification arrives. The body and `meta` shape, and the messages not forwarded: none.
-- **R-4** — None.
-- **R-5** — None. In operation, observable through the bridge's stderr lines `WebSocket: retrying in Ns (attempt n)` and `WebSocket: connected`.
+- **R-1** — `channel-notification.test.mjs` "`channel R-1: WEBHOOK_CHANNEL ${name} declares claude/channel and one-way instructions`" (`${name}` is `unset` / `1`), "channel R-1: WEBHOOK_CHANNEL 0 declares neither and never requests an /events upgrade".
+- **R-2** — `channel-notification.test.mjs` "channel R-2: a token saved before start opens one connection without any tool call", "channel R-2: with no token at start, the first successful tool calls open exactly one connection" (normal process); `observer.test.mjs` "`${label}: simultaneous status calls share one in-flight WebSocket`" (concurrent calls in an observer process).
+- **R-3** — Worker-side sending: `worker/test/workers/store.test.ts` "broadcasts workflow intermediate actions even when the foreground hides them". Bridge side: `channel-notification.test.mjs` "channel R-3: one notification per summary in the stated body and meta shape; other messages are dropped".
+- **R-4** — `channel-notification.test.mjs` "channel R-4: tools/list offers no reply tool".
+- **R-5** — `channel-notification.test.mjs` "channel R-5: retries back off 1, 2, 4 ... capped at 60 s, reconnect delivers, and the delay resets to 1 s" (including the ping every 25 seconds), "`channel R-5: close code ${code} drops the held token and reconnects with a freshly read one`" (`${code}` is `1008` / `4401`). The test records each delay the bridge asks for as asked and only shortens the actual wait to 1/100. In operation, observable through the bridge's stderr lines `WebSocket: retrying in Ns (attempt n)` and `WebSocket: connected`.
 - **R-6** — `observer.test.mjs` "`${label}: WS ${rejection} stops auth retry and later external login restores notifications`" (401 / 1008 / 4401), "`${label}: expired token on WS reconnect causes no refresh/browser`", "`${label}: initial expired token does not start WS or refresh`".
-- **R-7** — None. That unprocessed events stay listed on the Worker is checked by an F2 test (`store.test.ts` "returns summaries newest-first, honors limit, and excludes processed events"), but nothing checks it in combination with a disconnect.
+- **R-7** — Worker side: `worker/test/workers/event-stream.test.ts` "does not send an event stored while disconnected after reconnecting; it stays pending for polling" (an event received while disconnected is not delivered after reconnecting and is returned as unprocessed by `list_pending_events`). Bridge side: `channel-notification.test.mjs` "channel R-7: after a reconnect the bridge asks for no replay and replays nothing itself".
 
 ## Implementation
 
