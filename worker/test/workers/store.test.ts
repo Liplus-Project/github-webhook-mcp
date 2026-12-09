@@ -728,9 +728,15 @@ describe("event store R-6: reading the retention values", () => {
     expect(await present(stub)).toEqual(["p-4d", "p-2d", "u-91d", "u-89d"]);
   });
 
-  for (const [label, value] of [["non-numeric", "abc"], ["negative", "-1"]] as const) {
-    it(`falls back to the default 3 / 90 days when the values are ${label} (${value})`, async () => {
-      const stub = accountStore(label === "non-numeric" ? 930611 : 930612);
+  // Empty / whitespace-only values must read as unset, not as 0 (Number("") is 0).
+  for (const [label, value, shown, accountId] of [
+    ["non-numeric", "abc", "abc", 930611],
+    ["negative", "-1", "-1", 930612],
+    ["empty", "", null, 930613],
+    ["whitespace-only", "  ", null, 930614],
+  ] as const) {
+    it(`falls back to the default 3 / 90 days when the values are ${shown ? `${label} (${shown})` : label}`, async () => {
+      const stub = accountStore(accountId);
       await seed(stub);
       await withRetentionEnv(stub, { PURGE_AFTER_DAYS: value, UNPROCESSED_PURGE_AFTER_DAYS: value });
 

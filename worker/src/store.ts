@@ -33,11 +33,13 @@ const SWEEP_INTERVAL_MS = 86_400_000; // 24h (daily)
 
 /**
  * Resolve a retention window (days) from an env value. Falls back to
- * `fallback` when unset / non-numeric / negative. A value of 0 means "purge
- * matching events immediately" (no retention).
+ * `fallback` when unset / empty or whitespace-only / non-numeric / negative.
+ * An empty or whitespace-only value is treated as unset (Number("") is 0, which
+ * would otherwise purge everything). An explicit 0 means "purge matching
+ * events immediately" (no retention).
  */
 function resolveDays(raw: string | undefined, fallback: number): number {
-  if (raw !== undefined) {
+  if (raw !== undefined && raw.trim() !== "") {
     const n = Number(raw);
     if (Number.isFinite(n) && n >= 0) return n;
   }
