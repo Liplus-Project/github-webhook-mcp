@@ -35,7 +35,7 @@ The Worker and the bridge ship together, so a bridge from v0.12.0 or later needs
 
 | Component | Required |
 |-----------|----------|
-| **Node.js 20+** | MCP server |
+| **Node.js 20.19+ or 22.12+** | MCP server |
 | **Cloudflare account** | Worker deployment (self-hosting) |
 
 ## Getting Started
