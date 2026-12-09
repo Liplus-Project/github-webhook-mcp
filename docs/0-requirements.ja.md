@@ -346,7 +346,9 @@ OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）�
 | @modelcontextprotocol/client | MCP SDK v2 クライアント（Worker に対するクライアント面。版 2026-07-28 に pin） |
 | eventsource | SSE クライアント |
 
-Node.js >= 20.0.0 が必要。
+Node.js `^20.19.0 || >=22.12.0` が必要（JSON の import 属性 `with { type: "json" }` を ExperimentalWarning なしで読める範囲）。
+
+ブリッジのバージョンは `server/index.js` が `package.json` を JSON import で静的に読む。実行時の `require("../package.json")` は使わない。esbuild などで1ファイルにまとめた場合もバンドラーが値を取り込み、まとめずに実行した場合も同じ値を返す（#310、`mcp-server/test/bundle-version.test.mjs` で確認）。
 
 ## Wiki の鏡
 

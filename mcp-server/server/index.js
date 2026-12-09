@@ -53,7 +53,6 @@ import {
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import { coordinateWebAuth } from "./web-auth-coordinator.js";
 import { beginWebAuthorization, openBrowser, validateOAuthMetadata } from "./web-auth-security.js";
@@ -61,9 +60,12 @@ import { refreshClientId, selectOAuthClient } from "./oauth-client.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocketClient from "ws";
 import { createRemoteClient } from "./remote-client.js";
+import packageJson from "../package.json" with { type: "json" };
 
-const require = createRequire(import.meta.url);
-const { version: PACKAGE_VERSION } = require("../package.json");
+// Static JSON import (not a runtime require) so a bundler can inline the
+// manifest when the bridge is shipped as a single file, while plain
+// `node server/index.js` still reads it from disk. #310
+const PACKAGE_VERSION = packageJson.version;
 
 const WORKER_URL =
   process.env.WEBHOOK_WORKER_URL ||

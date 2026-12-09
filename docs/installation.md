@@ -12,7 +12,7 @@ Language: English | [Japanese](installation.ja.md)
 
 ## MCP Client Setup
 
-> **Prerequisite:** Node.js 20+ is required (used to run the local MCP bridge).
+> **Prerequisite:** Node.js 20.19+ or 22.12+ is required (used to run the local MCP bridge).
 
 ### First-time authentication (web OAuth)
 
