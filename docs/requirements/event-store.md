@@ -13,7 +13,7 @@ Keep received webhook events per account without losing any until the agent mark
 - **R-3 Processed mark** — An event marked processed leaves the pending count and list, but stays retrievable by ID until it is deleted.
 - **R-4 Deleting processed events** — Processed events whose `received_at` is older than `PURGE_AFTER_DAYS` days (default 3) are deleted once per mark-processed call and by the periodic sweep (R-5). The reference is the time received, not the time processed. `0` deletes every processed event.
 - **R-5 Periodic sweep** — Each store runs a sweep once a day that deletes the processed events of R-4 and the unprocessed events whose `received_at` is older than `UNPROCESSED_PURGE_AFTER_DAYS` days (default 90). The sweep is scheduled by the first request to the store and schedules its next run each time it runs, so it keeps running for an account where nobody marks anything processed. `0` deletes every unprocessed event.
-- **R-6 Reading the retention values** — When `PURGE_AFTER_DAYS` / `UNPROCESSED_PURGE_AFTER_DAYS` is unset, non-numeric or negative, the default applies. Unprocessed events are kept longer than processed ones so that events nobody has seen yet are not deleted early.
+- **R-6 Reading the retention values** — When `PURGE_AFTER_DAYS` / `UNPROCESSED_PURGE_AFTER_DAYS` is unset, empty (including whitespace only), non-numeric or negative, the default applies. An explicit `0` is a valid value. Unprocessed events are kept longer than processed ones so that events nobody has seen yet are not deleted early.
 
 ## Scope
 
@@ -28,7 +28,7 @@ Keep received webhook events per account without losing any until the agent mark
 - **R-4** — A processed event past its window disappears on the next mark-processed call, and the count is reported in `purged`. An unprocessed event of the same age remains.
 - **R-5** — With nobody marking anything, the sweep deletes a 91-day-old unprocessed event and a 4-day-old processed event, and keeps the in-window events of both kinds. After a sweep, the next sweep is scheduled.
   - On failure: a sweep never leaves the store without a scheduled next run.
-- **R-6** — With `abc` or `-1` as a retention value, events are deleted at the default 3 / 90 days.
+- **R-6** — With `abc`, `-1`, an empty value or a whitespace-only value as a retention value, events are deleted at the default 3 / 90 days.
 
 ## Verification
 
@@ -39,7 +39,7 @@ CI runs `worker/test/` with `npm test` (`.github/workflows/ci.yml`).
 - **R-3** — `workers/store.test.ts` "flips processed so a within-retention event drops out of pending but remains fetchable by id, returning purged=0".
 - **R-4** — `workers/store.test.ts` "deletes processed events older than the retention window and reports the purged count", "keeps unprocessed events regardless of age", "runs the retention purge once for the whole batch".
 - **R-5** — `workers/store.test.ts` "purges UNPROCESSED events older than UNPROCESSED_PURGE_AFTER_DAYS (default 90)", "keeps UNPROCESSED events within the 90-day window", "purges PROCESSED events older than PURGE_AFTER_DAYS (default 3) in the same sweep — no mark_processed call required", "sweeps processed (>3d) and unprocessed (>90d) together while keeping in-window rows of both classes", "arms a sweep alarm on first request and reschedules after the alarm fires", "alarm() sweeps overdue rows when no consumer ever calls mark_processed".
-- **R-6** — `workers/store.test.ts` "honors valid values (control: the env swap reaches the purge)", "falls back to the default 3 / 90 days when the values are non-numeric (abc)", "falls back to the default 3 / 90 days when the values are negative (-1)", "falls back to the default 3 days on the mark-processed purge path too".
+- **R-6** — `workers/store.test.ts` "honors valid values (control: the env swap reaches the purge)", "falls back to the default 3 / 90 days when the values are non-numeric (abc)", "falls back to the default 3 / 90 days when the values are negative (-1)", "falls back to the default 3 / 90 days when the values are empty", "falls back to the default 3 / 90 days when the values are whitespace-only", "falls back to the default 3 days on the mark-processed purge path too".
 
 ## Implementation
 
