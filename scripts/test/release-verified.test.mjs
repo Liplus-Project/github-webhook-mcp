@@ -159,16 +159,17 @@ test("release R-4: matching packages go draft, attach, npm publish, then publish
   assert.equal(r.state.makeLatest, "make_latest=true");
 });
 
-test("release R-4: a prerelease tag goes to the npm dist-tag next and is not made Latest", () => {
+test("release R-4: a prerelease tag fails with the reason and publishes nothing", () => {
   const pre = "0.13.0-rc.1";
   const name = `github-webhook-mcp-${pre}.tgz`;
   const r = run(
     { committedVersion: pre, files: { "github-webhook-mcp.mcpb": MCPB_BYTES, [name]: TGZ_BYTES }, record: { npmName: name } },
     { tag: `v${pre}` },
   );
-  assert.equal(r.error, null);
-  assert.equal(r.state.npmTag, "next");
-  assert.equal(r.state.makeLatest, "make_latest=false");
+  assert.match(String(r.error?.message ?? r.error), /prerelease tags are not released/);
+  assert.deepEqual(r.calls, []);
+  assert.equal(r.state.npmTag, undefined);
+  assert.ok(!r.state.published);
 });
 
 test("release R-5: npm already holding the verified bytes is not published again; the release still is", () => {
