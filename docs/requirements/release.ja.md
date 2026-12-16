@@ -18,13 +18,13 @@
   ```
 
   成果物のキーは `mcpb`（リリースに付ける MCPB）と `npm`（npm レジストリに公開する tarball）である。SHA-256 は 64 桁の 16 進で、前に `sha256:` を付けてもよい。R-4 に渡すのは、このコメントの URL か id である。
-- **R-4 リリースのワークフロー** — リリースは、手で始める一つのワークフロー（`cd.yml`、workflow_dispatch）が作り、何もビルドしない。入力は、タグ（`vMAJOR.MINOR.PATCH`、または `vMAJOR.MINOR.PATCH-PRERELEASE`）、受入の結果のコメント（R-3、URL か id）、省略できるリリースの概要である。コミットと SHA-256 は入力に取らず、コメントから読む。ワークフローは次の順に進む。
+- **R-4 リリースのワークフロー** — リリースは、手で始める一つのワークフロー（`cd.yml`、workflow_dispatch）が作り、何もビルドしない。入力は、タグ（`vMAJOR.MINOR.PATCH`。プレリリース形のタグ `vMAJOR.MINOR.PATCH-…` は、何かを読む前・公開する前に拒み、プレリリースは作らない）、受入の結果のコメント（R-3、URL か id）、省略できるリリースの概要である。コミットと SHA-256 は入力に取らず、コメントから読む。ワークフローは次の順に進む。
   1. コメントが、このリポジトリの `acceptance` ラベルの issue の上にあり、owner・member・collaborator（`OWNER`・`MEMBER`・`COLLABORATOR`）が書き、判定が `passed` で、issue の本文が今の候補として名指すコミットの記録であることを確かめる。
   2. タグがまだ無いこと（git のタグも、下書きを含むリリースも）を確かめる。
   3. そのコミットの R-2 の四つの版が一致し、タグの版と同じであることを確かめる。
   4. そのコミットの main への push で成功した CI の run から、期限の切れていない `github-webhook-mcp-packages-<コミットの SHA>` を取り出し、`github-webhook-mcp.mcpb` と `github-webhook-mcp-<版>.tgz` だけを持つこと、ファイル名が記録と同じであること、各ファイルの SHA-256 が記録と一致することを確かめる。
   5. その版について npm が持つものを読む（R-5）。
-  6. コミットを対象に下書きのリリースを作り（本文は概要と自動生成のノート）、MCPB を付け、確かめた tarball そのものを npm に公開し（dist-tag は `latest`、プレリリースのタグなら `next`）、最後にリリースを公開する。公開は Latest として、プレリリースのタグならプレリリースとして行う。タグはリリースの公開のときにコミットに作られる。
+  6. コミットを対象に下書きのリリースを作り（本文は概要と自動生成のノート）、MCPB を付け、確かめた tarball そのものを npm に公開し（dist-tag は `latest`）、最後にリリースを Latest として公開する。タグはリリースの公開のときにコミットに作られる。
 
   コメントが無い、`acceptance` の issue に無い、ほかの人が書いた、今の候補と違うコミットの記録である、タグが既にある、版が違う、run か artifact が無いか期限切れ、ファイルが足りないか余る、名前か SHA-256 が合わない、のどれでも、理由を出して失敗し、何も公開しない。作り直す道は無い。下書きを作った後の失敗では下書きを消す。リリースは、人の go の後に AI がこのワークフローを始めて作る。
 - **R-5 片方だけ公開されたとき** — npm は同じ版を二度受け取らないので、npm の tarball をリリースより先に公開し、リリースは npm が受け取った後にだけ公開する。
@@ -54,7 +54,7 @@ CI は `scripts/test/` を `node --test` で走らせる（`.github/workflows/ci
 - **R-1** — `release-workflows.test.mjs`「release R-1: CI packs the MCPB and the npm tarball and keeps them as the commit's artifact」「release R-1: the CI gate waits on the package job」。`mcpb pack` と `npm pack` が二つのファイル名を作ることは、`package` のジョブそのもの（`if-no-files-found: error` の `upload-artifact`）が確かめる。
 - **R-2** — `release-verified.test.mjs`「release R-2: the four version fields must agree」、R-4 の「a commit whose package files carry another version」の場合。CI が版を書かないことは `release-workflows.test.mjs`「release R-1: CI packs …」と「release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script」。
 - **R-3** — `release-verified.test.mjs`「release R-3: the record needs each of commit, mcpb, npm and verdict exactly once」と、候補の行と判定についての R-4 の各場合。各リリースの `acceptance` issue がこの形で書かれていることは未（issue の記録であり、テストから読まない）。
-- **R-4** — `release-workflows.test.mjs`「release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script」（コミットと hash の入力が無いことを含む）、`release-verified.test.mjs`「release R-4: matching packages go draft, attach, npm publish, then publish the release, in that order」「release R-4: a prerelease tag goes to the npm dist-tag next and is not made Latest」、すべての「release R-4: … fails with the reason and publishes nothing」、「release R-4: an attach failure deletes the draft and publishes nothing」「release R-4: the inputs take a tag and a comment, never a commit or a hash」「release R-4: cleanup deletes a draft left by a killed run and never a published release」。本物の GitHub と npm の上でリリースが作られることは未（リリースしないと走らない。最初のリリースで確かめる）。
+- **R-4** — `release-workflows.test.mjs`「release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script」（コミットと hash の入力が無いことを含む）、`release-verified.test.mjs`「release R-4: matching packages go draft, attach, npm publish, then publish the release, in that order」「release R-4: a prerelease tag fails with the reason and publishes nothing」、すべての「release R-4: … fails with the reason and publishes nothing」、「release R-4: an attach failure deletes the draft and publishes nothing」「release R-4: the inputs take a tag and a comment, never a commit or a hash」「release R-4: cleanup deletes a draft left by a killed run and never a published release」。本物の GitHub と npm の上でリリースが作られることは未（リリースしないと走らない。最初のリリースで確かめる）。
 - **R-5** — `release-verified.test.mjs`「release R-5: npm already holding the verified bytes is not published again; the release still is」「release R-5: npm holding other bytes for the version stops the run before a draft is made」「release R-5: an npm publish failure deletes the draft and publishes nothing」「release R-5: a release publish failure after npm deletes the draft, and a rerun publishes only the release」。
 
 ## 実現

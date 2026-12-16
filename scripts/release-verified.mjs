@@ -38,12 +38,13 @@ export const tarballFileFor = (version) => `${PACKAGE_NAME}-${version}.tgz`;
 /** Validates the dispatch inputs and returns them normalized. */
 export function readInputs({ tag, record, summary }) {
   tag = String(tag ?? "").trim();
-  const version = tag.match(/^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/)?.[1];
-  if (!version) fail(`the tag is not vMAJOR.MINOR.PATCH (optionally -PRERELEASE): "${tag}"`);
+  if (/^v\d+\.\d+\.\d+-/.test(tag)) fail(`prerelease tags are not released; give a vMAJOR.MINOR.PATCH tag: "${tag}"`);
+  const version = tag.match(/^v(\d+\.\d+\.\d+)$/)?.[1];
+  if (!version) fail(`the tag is not vMAJOR.MINOR.PATCH: "${tag}"`);
   record = String(record ?? "").trim();
   const url = record.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+#issuecomment-(\d+)$/);
   const commentId = url ? url[2] : /^\d+$/.test(record) ? record : fail(`the acceptance record is neither a comment URL nor a comment id: "${record}"`);
-  return { tag, version, prerelease: version.includes("-"), commentId, commentRepo: url?.[1], summary: String(summary ?? "").trim() };
+  return { tag, version, commentId, commentRepo: url?.[1], summary: String(summary ?? "").trim() };
 }
 
 const RECORD_AUTHORS = ["OWNER", "MEMBER", "COLLABORATOR"];
@@ -151,7 +152,7 @@ const digest = (algorithm, path, encoding) => createHash(algorithm).update(readF
  */
 export function release({ gh, npm, repo, workDir, log = console.log, ...raw }) {
   const input = readInputs(raw);
-  const { tag, version, prerelease } = input;
+  const { tag, version } = input;
   const record = readRecord(gh, repo, input);
   const { commit } = record;
   log(`acceptance record: ${record.url ?? input.commentId} (issue #${record.issue}), commit ${commit}`);
@@ -216,7 +217,7 @@ export function release({ gh, npm, repo, workDir, log = console.log, ...raw }) {
   const marker = join(workDir, "release-draft-id");
   const body = input.summary;
   const created = JSON.parse(
-    gh(["api", "--method", "POST", `repos/${repo}/releases`, "-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=${tag}`, "-f", `body=${body}`, "-F", "draft=true", "-F", `prerelease=${prerelease}`, "-F", "generate_release_notes=true"]),
+    gh(["api", "--method", "POST", `repos/${repo}/releases`, "-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=${tag}`, "-f", `body=${body}`, "-F", "draft=true", "-F", "prerelease=false", "-F", "generate_release_notes=true"]),
   );
   writeFileSync(marker, String(created.id));
   try {
@@ -226,16 +227,16 @@ export function release({ gh, npm, repo, workDir, log = console.log, ...raw }) {
     log(`attached ${mcpbFile.name}`);
 
     if (!held) {
-      const distTag = prerelease ? "next" : "latest";
+      const distTag = "latest";
       const published = npm(["publish", tarball.path, "--access", "public", "--tag", distTag]);
       if (published.status !== 0) fail(`npm publish of ${tarball.name} failed: ${String(published.stderr ?? "").trim()}`);
       log(`published ${tarball.name} to npm (dist-tag ${distTag})`);
     }
 
-    const done = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repo}/releases/${created.id}`, "-F", "draft=false", "-f", `make_latest=${!prerelease}`]));
+    const done = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repo}/releases/${created.id}`, "-F", "draft=false", "-f", "make_latest=true"]));
     if (done.draft !== false) fail(`the release ${tag} is still a draft after publishing`);
     rmSync(marker, { force: true });
-    log(`published ${done.html_url ?? tag}${prerelease ? " as a prerelease" : " as Latest"}`);
+    log(`published ${done.html_url ?? tag} as Latest`);
     return done;
   } catch (error) {
     try {

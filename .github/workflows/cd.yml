@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (vMAJOR.MINOR.PATCH, or vMAJOR.MINOR.PATCH-PRERELEASE)"
+        description: "Release tag (vMAJOR.MINOR.PATCH; prerelease tags are refused)"
         required: true
         type: string
       acceptance_record:
