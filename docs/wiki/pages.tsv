@@ -12,5 +12,7 @@ docs/requirements/oauth.ja.md	requirements-oauth.ja
 docs/requirements/oauth.md	requirements-oauth
 docs/requirements/polling-flow.ja.md	requirements-polling-flow.ja
 docs/requirements/polling-flow.md	requirements-polling-flow
+docs/requirements/release.ja.md	requirements-release.ja
+docs/requirements/release.md	requirements-release
 docs/requirements/webhook-ingest.ja.md	requirements-webhook-ingest.ja
 docs/requirements/webhook-ingest.md	requirements-webhook-ingest

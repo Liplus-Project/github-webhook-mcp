@@ -321,35 +321,22 @@ Node.js `^20.19.0 || >=22.12.0` が必要（JSON の import 属性 `with { type:
 
 | トリガー | ジョブ | 内容 |
 |---------|--------|------|
-| PR to main / push to main | test | Node.js syntax check |
+| PR to main / push to main | test | 構文検査、ブリッジ・リリーススクリプト・Worker のテスト |
+| PR to main / push to main | package | 版の一致を確かめ、`.mcpb` と npm の tarball を作って artifact `github-webhook-mcp-packages-<コミットの SHA>` に残す |
+| PR to main / push to main | CI | 関門。`test` と `package` の両方が成功でなければ失敗する |
 
-### デプロイ（CD）
+### リリース
 
-| トリガー | ジョブ | 内容 |
-|---------|--------|------|
-| release published | build-mcpb | `mcpb pack` で .mcpb 生成 |
-| release published | attach-mcpb | `gh release upload` で .mcpb をリリースに添付（build-mcpb 後） |
-| release published | npm-publish | npm レジストリに公開 |
-
-リリースフロー:
-1. AI が `gh release create` でリリースを作成する（PAT 経由で release イベントが発火する）
-2. Release published イベントで CD ワークフローが発火: .mcpb 生成 → .mcpb リリース添付 → npm publish
-3. npm publish 時にリリースタグ名から自動でバージョンを同期する（package.json の手動更新不要）
-4. プレリリースタグ（`-` を含む）は `next` dist-tag で公開、正式リリースは `latest` で公開
-
-注意: GITHUB_TOKEN で作成されたリリースは release イベントを発火しない（GitHub Actions の制限）。
-そのため AI が PAT 認証済み gh CLI でリリースを作成する運用とする。
-
-manifest.json のバージョンも一致させる。
+Moved to the requirements page [requirements/release.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/release.md): the release distributes the CI packages checked on a real device, without rebuilding them; the version is committed by a pull request before the release; a workflow started by hand (`cd.yml`) matches them against the acceptance record, then drafts the release, attaches the `.mcpb`, publishes to npm and publishes the release.
 
 ### 配送鎖と完了条件
 
 ```
-merge → gh release create → CD (npm-publish) → registry の latest 更新
+merge → 受入（CI の成果物で実機確認） → リリースのワークフロー（npm 公開 → リリース公開） → registry の latest 更新
       → 利用側 MCP クライアントの再起動 → npx が新版を解決 → 利用側に到達
 ```
 
-後半 2 段は CD の外側にあり、リポジトリ側からは実行できない。npx がパッケージのバージョンを解決するの
+後半 2 段はリリースのワークフローの外側にあり、リポジトリ側からは実行できない。npx がパッケージのバージョンを解決するの
 はプロセス起動時の一度きりであり（クライアント設定で `@latest` を指定していても同じ）、すでに起動して
 いるプロセスは registry がどう変わっても起動時のバージョンを保持し続ける（v0.11.9 のリリース直後に実
 測: registry が 0.11.9 を返している間、稼働中のクライアントは 0.11.8 のままだった。0.11.9 に移ったの
@@ -375,7 +362,7 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 |---------|------|-----------|------|
 | Anthropic Desktop Extensions Directory | Claude Desktop ローカル mcpb 配布 | 申請済み（2026-04-02） | 公開 GitHub リポジトリ、Node.js、manifest.json、推奨 MIT ライセンス |
 | Anthropic Remote MCP Server Directory | リモート MCP サーバー配布 | 未申請 | OAuth 2.0、HTTPS、ツール安全性アノテーション |
-| npm レジストリ | CLI / Codex 向け npx 配布 | 稼働中 | npm publish（CD で自動公開） |
+| npm レジストリ | CLI / Codex 向け npx 配布 | 稼働中 | npm publish（リリースのワークフローで公開、[requirements/release.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/release.md)） |
 | MCP Community Registry (registry.modelcontextprotocol.io) | コミュニティ発見チャネル | 将来 | 未定 |
 
 申請フォーム:

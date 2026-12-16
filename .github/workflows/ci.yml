@@ -30,6 +30,8 @@ jobs:
       - name: mcp-server client migration tests
         run: node --test test/*.test.mjs
         working-directory: mcp-server
+      - name: release script and workflow tests
+        run: node --test scripts/test/*.test.mjs
       - name: worker install + typecheck + dry-run deploy + unit and contract tests
         run: |
           npm ci
@@ -38,15 +40,50 @@ jobs:
           npm test
         working-directory: worker
 
+  # The packages a release distributes, built once here and kept as this run's
+  # artifact (#312). The pre-release real-device check runs these files, and
+  # the release workflow (cd.yml) publishes these same bytes from the push-to-main
+  # run of the candidate commit; nothing is rebuilt at publish.
+  # docs/requirements/release.md R-1.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check the package versions agree
+        run: node scripts/package-versions.mjs mcp-server
+      - run: npm ci
+        working-directory: mcp-server
+      - name: Pack the MCPB and the npm tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages"
+          (cd mcp-server && npx mcpb pack && mv mcp-server.mcpb "$RUNNER_TEMP/packages/github-webhook-mcp.mcpb")
+          (cd mcp-server && npm pack --pack-destination "$RUNNER_TEMP/packages")
+          ls -l "$RUNNER_TEMP/packages"
+          sha256sum "$RUNNER_TEMP"/packages/*
+      - name: Keep the packages as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: github-webhook-mcp-packages-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/packages/github-webhook-mcp.mcpb
+            ${{ runner.temp }}/packages/github-webhook-mcp-*.tgz
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'push' && 30 || 7 }}
+
   # Gate job: single Required status check for branch protection.
   # Add new jobs to `needs` when CI grows. No Settings change needed.
   CI:
     if: always()
-    needs: [test]
+    needs: [test, package]
     runs-on: ubuntu-latest
     steps:
       - run: |
-          if [[ "${{ needs.test.result }}" != "success" ]]; then
-            echo "CI failed: test=${{ needs.test.result }}"
+          if [[ "${{ needs.test.result }}" != "success" || "${{ needs.package.result }}" != "success" ]]; then
+            echo "CI failed: test=${{ needs.test.result }} package=${{ needs.package.result }}"
             exit 1
           fi
