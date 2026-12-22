@@ -186,23 +186,28 @@ describe("webhook-ingest R-2: check order", () => {
 });
 
 describe("webhook-ingest R-3: source IP", () => {
-  it("rejects an IPv4 outside the GitHub ranges with 403 (built-in ranges when api.github.com/meta is unreachable)", async () => {
+  it("rejects an address outside the GitHub ranges, or unreadable, with 403 (built-in ranges when api.github.com/meta is unreachable)", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     await install(1301, 2301);
-    const res = await deliver({ body: issuesBody(1301), event: "issues", delivery: "r3-outside", ip: "203.0.113.7" });
-    expect(res.status).toBe(403);
-    expect((await storedEvent(2301, "r3-outside")).status).toBe(404);
+    for (const ip of ["203.0.113.7", "2001:db8::1", "::ffff:203.0.113.7", "unknown", ""]) {
+      const delivery = `r3-outside-${ip}`;
+      const res = await deliver({ body: issuesBody(1301), event: "issues", delivery, ip });
+      expect(res.status, delivery).toBe(403);
+      expect((await storedEvent(2301, delivery)).status, delivery).toBe(404);
+    }
   });
 
-  it("accepts an IP inside the GitHub ranges, a request without CF-Connecting-IP, and an IPv6 address", async () => {
+  it("accepts an IPv4, IPv4-mapped or IPv6 address inside the GitHub ranges, and a request without CF-Connecting-IP", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     await install(1302, 2302);
     const inRange = await deliver({ body: issuesBody(1302), event: "issues", delivery: "r3-in", ip: "140.82.112.10" });
     expect(inRange.status).toBe(202);
     const noHeader = await deliver({ body: issuesBody(1302), event: "issues", delivery: "r3-none" });
     expect(noHeader.status).toBe(202);
-    const v6 = await deliver({ body: issuesBody(1302), event: "issues", delivery: "r3-v6", ip: "2001:db8::1" });
+    const v6 = await deliver({ body: issuesBody(1302), event: "issues", delivery: "r3-v6", ip: "2606:50c0::1" });
     expect(v6.status).toBe(202);
+    const mapped = await deliver({ body: issuesBody(1302), event: "issues", delivery: "r3-mapped", ip: "::ffff:140.82.112.10" });
+    expect(mapped.status).toBe(202);
   });
 });
 
