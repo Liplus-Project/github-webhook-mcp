@@ -366,11 +366,11 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 | Anthropic Connectors Directory（ローカル） | Claude Desktop ローカル mcpb 配布 | 申請済み（2026-04-02、結果の記録なし）。今のディレクトリは MCPB 単体の申請を受け付けない | ローカルサーバーはプラグインに含めて申請する |
 | Anthropic Connectors Directory（リモート） | リモート MCP サーバー配布 | 未申請（2026-04-05 時点の記録） | HTTPS、OAuth 2.0、全ツールに `title` と `readOnlyHint` / `destructiveHint` |
 | npm レジストリ | CLI / Codex 向け npx 配布 | 稼働中 | npm publish（リリースのワークフローで公開、[requirements/release.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/release.md)） |
-| MCP Community Registry (registry.modelcontextprotocol.io) | コミュニティ発見チャネル | 登録済み（0.8.2、2026-04-02）。以後の版は登録していない | `mcp-server/server.json`、`mcp-server/package.json` の `mcpName`、`mcp-publisher` での登録（リリースのワークフローには含まれない） |
+| MCP Community Registry (registry.modelcontextprotocol.io) | コミュニティ発見チャネル | いったん載せない（0.8.2 を 2026-04-02 に登録し、2026-12-22 に隠した）。判断と戻し方は #325 | `mcp-server/server.json`、`mcp-server/package.json` の `mcpName`、`mcp-publisher` での登録（リリースのワークフローには含まれない） |
 
 ディレクトリの申請窓口と要件は [Submit a connector to the directory](https://claude.com/docs/connectors/building/submission) を参照（2026-12-22 に確認）。
 
-申請の経緯は tips issue #175、Community Registry への登録は #136 を参照。
+申請の経緯は tips issue #175、Community Registry への登録は #136、取り下げの判断と戻し方は #325 を参照。
 
 ## Infrastructure
 
