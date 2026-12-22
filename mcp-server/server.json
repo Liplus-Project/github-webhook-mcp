@@ -26,7 +26,7 @@
         },
         {
           "name": "WEBHOOK_CHANNEL",
-          "description": "Set to '0' to disable SSE channel notifications (default: enabled)",
+          "description": "Set to '0' to disable channel notifications received over WebSocket (default: enabled)",
           "isRequired": false
         }
       ]

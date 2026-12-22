@@ -267,7 +267,7 @@ export class WebhookStore extends DurableObject<StoreEnv> {
         JSON.stringify(event.payload),
       );
 
-      // Broadcast to WebSocket clients (survives hibernation)
+      // Broadcast to WebSocket (survives hibernation) and SSE clients
       const summary = summarizeEvent(event);
       this.broadcast({ event_id: event.id, type: event.type, summary });
 

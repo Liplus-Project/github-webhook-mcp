@@ -10,7 +10,7 @@ GitHub Webhook イベントを Cloudflare Worker で受信・永続化し、MCP 
 - GitHub Webhook は Cloudflare Worker に直接到達する（ローカルサーバー不要）
 - イベントは Durable Object 内の SQLite に永続化される
 - AI エージェントは MCP stdio トランスポート（ローカルブリッジ）または Streamable HTTP（リモート）で接続する
-- ローカルブリッジは Worker にツール呼び出しをプロキシし、SSE でリアルタイム通知を中継する
+- ローカルブリッジは Worker にツール呼び出しをプロキシし、WebSocket でリアルタイム通知を中継する
 
 ## アーキテクチャ
 
@@ -52,7 +52,7 @@ GitHub --POST--> Cloudflare Worker --> TenantRegistry DO
 
 1. **Cloudflare Worker** — Webhook 受信、署名検証、テナントルーティング
 2. **TenantRegistry Durable Object** — installation_id → account_id マッピング管理、テナント単位クォータ管理（単一インスタンス）
-3. **WebhookStore Durable Object** — SQLite によるイベント永続化、REST/SSE エンドポイント（テナント別インスタンス: `store-{accountId}`）
+3. **WebhookStore Durable Object** — SQLite によるイベント永続化、REST/WebSocket/SSE エンドポイント（テナント別インスタンス: `store-{accountId}`）
 4. **ステートレス MCP ハンドラ** — MCP Streamable HTTP サーバー、ツール定義。プロトコル版 2026-07-28 でセッションが消えたため Durable Object ではなく、リクエストごとに `createMcpHandler` が組み立てる（#249）
 
 ローカルブリッジ（mcp-server/）は Worker に対するプロキシであり、データを保持しない。
@@ -160,13 +160,13 @@ Observer mode は既存の有効な保存 access token のみ使用する。toke
 }
 ```
 
-### F4. SSE リアルタイムイベント配信
+### F4. リアルタイムイベント配信（WebSocket / SSE）
 
 | ID | 要件 |
 |----|------|
-| F4.1 | `GET /events` で SSE ストリームを提供する |
-| F4.2 | Webhook ingest 時に接続中の全 SSE クライアントにイベントサマリーをブロードキャストする |
-| F4.3 | 30 秒間隔でハートビートを送信する |
+| F4.1 | `GET /events` で WebSocket および SSE ストリームを提供する（Upgrade ヘッダで切り替え） |
+| F4.2 | Webhook ingest 時に接続中の全クライアントにイベントサマリーをブロードキャストする |
+| F4.3 | WebSocket ではクライアントの `ping` に `{"pong": <時刻>}` を返し、SSE では 30 秒間隔で `{"heartbeat": <時刻>}` を送信する |
 | F4.4 | クライアント切断時にクリーンアップする |
 
 ### F5. チャンネル通知（ローカルブリッジ）
@@ -272,7 +272,7 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 | ID | 制約 |
 |----|------|
 | N3.1 | WebhookStore DO はテナント別インスタンス（`idFromName("store-{accountId}")`）で動作する。MCP 側にテナント別インスタンスは無い（2026-07-28 でセッションが消え、リクエストごとの props から store 名を解決する）。TenantRegistry DO は単一インスタンスで全テナントの installation-account マッピングを管理する |
-| N3.2 | SSE 接続は DO のメモリ内で管理される（DO eviction 時に切断） |
+| N3.2 | SSE 接続は DO のメモリ内で管理される（DO eviction 時に切断）。WebSocket 接続は Hibernatable WebSocket API で受け、DO が休止しても維持される |
 | N3.3 | Worker とブリッジのあいだにセッションは無い（2026-07-28 ステートレスコア、#249）。ブリッジが再利用するのは MCP クライアントとその transport であり、切断のコストは再接続一回に閉じる |
 | N3.5 | Worker は 2026-07-28 のみを提供し、2025 系リクエスト（`initialize` を含む）を `legacy: "reject"` で拒否する。互換レーンは持たない（#249 決定 1）。ブリッジのクライアント面も同じ版に pin する |
 | N3.4 | Web OAuth callback 処理時に `GET /user/installations` で取得した accessible_account_ids（ユーザー + org）を GitHubUserProps に保存し、MCP ツールが複数 store を並列クエリして結果をマージする。これにより org インストールのイベントもメンバーからも参照できる。accessible_account_ids はリクエストごとの props から読む |
@@ -336,7 +336,7 @@ OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）�
 |-----------|------|
 | @modelcontextprotocol/sdk | MCP SDK v1（Claude Desktop に対するサーバー面。`Server` クラス直接使用） |
 | @modelcontextprotocol/client | MCP SDK v2 クライアント（Worker に対するクライアント面。版 2026-07-28 に pin） |
-| eventsource | SSE クライアント |
+| ws | WebSocket クライアント（Worker の `/events` への接続） |
 
 Node.js `^20.19.0 || >=22.12.0` が必要（JSON の import 属性 `with { type: "json" }` を ExperimentalWarning なしで読める範囲）。
 
@@ -353,7 +353,7 @@ Node.js `^20.19.0 || >=22.12.0` が必要（JSON の import 属性 `with { type:
 | `worker/src/index.ts` | Cloudflare Worker エントリポイント |
 | `worker/src/mcp.ts` | MCP サーバー factory（ツール定義。リクエストごとに生成、テナントは props から解決） |
 | `worker/src/retired-do.ts` | 退役した WebhookMcpAgent クラス（過去 migration 制約のためだけに残す） |
-| `worker/src/store.ts` | WebhookStore DO（SQLite + SSE、テナント別インスタンス） |
+| `worker/src/store.ts` | WebhookStore DO（SQLite + WebSocket/SSE、テナント別インスタンス） |
 | `worker/src/tenant.ts` | TenantRegistry DO（installation-account マッピング、クォータ管理） |
 | `worker/src/oauth.ts` | Worker-hosted web OAuth 自前実装（metadata / client-metadata 文書 / register / 認可要求の開始 / 同意画面 / callback / token / 独自 token 検証 middleware） |
 | `worker/src/client-metadata.ts` | Client ID Metadata Document の URL 検証・SSRF 対策付き取得・文書検証・ブリッジ用文書（F7.13〜F7.16） |

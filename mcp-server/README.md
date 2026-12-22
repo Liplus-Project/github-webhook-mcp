@@ -1,6 +1,6 @@
 # github-webhook-mcp
 
-Stdio MCP proxy that bridges local MCP clients (Claude Desktop, Claude Code, Codex, etc.) to a remote [github-webhook-mcp](https://github.com/Liplus-Project/github-webhook-mcp) Cloudflare Worker. The Worker receives GitHub webhook deliveries, persists them in a per-tenant Durable Object (SQLite), and exposes them through MCP tools and a real-time WebSocket stream.
+Stdio MCP proxy that bridges local MCP clients (Claude Desktop, Claude Code, Codex, etc.) to a remote [github-webhook-mcp](https://github.com/Liplus-Project/github-webhook-mcp) Cloudflare Worker. The Worker receives GitHub webhook deliveries, persists them in a per-tenant Durable Object (SQLite), and exposes them through MCP tools and a real-time WebSocket / SSE stream.
 
 This package is the **client-side proxy only**. Webhook ingestion, tenant routing, persistence, and the MCP server itself run on the Worker. See the [main repository](https://github.com/Liplus-Project/github-webhook-mcp) for architecture and self-hosting instructions.
 
@@ -135,7 +135,7 @@ Notifications are one-way: they include event type, repo, action, title, sender,
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `WEBHOOK_WORKER_URL` | Yes (unless you are the operator) | `https://github-webhook.smgjp.com` | Base URL of the Cloudflare Worker that exposes the MCP endpoint, the WebSocket stream, and OAuth metadata. |
+| `WEBHOOK_WORKER_URL` | Yes (unless you are the operator) | `https://github-webhook.smgjp.com` | Base URL of the Cloudflare Worker that exposes the MCP endpoint, the WebSocket / SSE stream, and OAuth metadata. |
 | `WEBHOOK_OBSERVER` | No | `0` (disabled) | Set exactly to `1` for raw pending status and noninteractive authentication using an existing saved access token. |
 | `WEBHOOK_CHANNEL` | No | `1` (enabled) | Set to `0` to disable the WebSocket connection and `claude/channel` notifications. |
 

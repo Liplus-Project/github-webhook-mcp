@@ -4,7 +4,7 @@
   "display_name": "GitHub Webhook MCP",
   "version": "0.11.2",
   "description": "Real-time GitHub webhook notifications via Cloudflare Worker + Durable Object.",
-  "long_description": "GitHub Webhook MCP bridges GitHub webhook events to Claude via a Cloudflare Worker backend. Events are stored in a Durable Object with SQLite, queried through MCP tools, and optionally pushed in real-time via SSE channel notifications. No local webhook receiver needed — create a GitHub App whose webhook URL points at your Worker, and install it on the repositories to monitor.",
+  "long_description": "GitHub Webhook MCP bridges GitHub webhook events to Claude via a Cloudflare Worker backend. Events are stored in a Durable Object with SQLite, queried through MCP tools, and optionally pushed in real-time via channel notifications received over WebSocket. No local webhook receiver needed — create a GitHub App whose webhook URL points at your Worker, and install it on the repositories to monitor.",
   "author": {
     "name": "Liplus Project",
     "url": "https://github.com/Liplus-Project"
@@ -40,7 +40,7 @@
       "title": "Worker URL"
     },
     "channel_enabled": {
-      "description": "Enable SSE channel notifications for Claude Code CLI (set to '0' to disable, '1' to enable)",
+      "description": "Enable channel notifications (received over WebSocket) for Claude Code CLI (set to '0' to disable, '1' to enable)",
       "type": "string",
       "required": false,
       "title": "Channel Notifications",

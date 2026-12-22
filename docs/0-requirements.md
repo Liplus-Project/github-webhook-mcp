@@ -166,7 +166,7 @@ Observer mode は既存の有効な保存 access token のみ使用する。toke
 |----|------|
 | F4.1 | `GET /events` で WebSocket および SSE ストリームを提供する（Upgrade ヘッダで切り替え） |
 | F4.2 | webhook ingest 時に接続中の全クライアントにイベントサマリーをブロードキャストする |
-| F4.3 | 30 秒間隔でハートビート（WebSocket: ping、SSE: heartbeat コメント）を送信する |
+| F4.3 | WebSocket ではクライアントの `ping` に `{"pong": <時刻>}` を返し、SSE では 30 秒間隔で `{"heartbeat": <時刻>}` を送信する |
 | F4.4 | クライアント切断時にクリーンアップする |
 
 ### F5. チャンネル通知（ローカルブリッジ）
@@ -288,7 +288,7 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 |----|------|
 | N3.1 | WebhookStore DO はテナント別インスタンス（`idFromName("store-{accountId}")`）で動作する。MCP 側にテナント別インスタンスは無い（2026-07-28 でセッションが消え、リクエストごとの props から store 名を解決する）。TenantRegistry DO は単一インスタンスで全テナントの installation-account マッピングを管理する |
 | N3.4 | Web OAuth callback 処理時に `GET /user/installations` で取得した accessible_account_ids（ユーザー + org）を GitHubUserProps に保存し、MCP ツールが複数 store を並列クエリして結果をマージする。これにより org インストールのイベントもメンバーからも参照できる。accessible_account_ids はリクエストごとの props から読む |
-| N3.2 | WebSocket / SSE 接続は DO のメモリ内で管理される（DO eviction 時に切断） |
+| N3.2 | SSE 接続は DO のメモリ内で管理される（DO eviction 時に切断）。WebSocket 接続は Hibernatable WebSocket API で受け、DO が休止しても維持される |
 | N3.3 | Worker とブリッジのあいだにセッションは無い（2026-07-28 ステートレスコア、#249）。ブリッジが再利用するのは MCP クライアントとその transport であり、切断のコストは再接続一回に閉じる |
 | N3.5 | Worker は 2026-07-28 のみを提供し、2025 系リクエスト（`initialize` を含む）を `legacy: "reject"` で拒否する。互換レーンは持たない（#249 決定 1）。ブリッジのクライアント面も同じ版に pin する |
 
@@ -310,6 +310,7 @@ OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）�
 |-----------|------|
 | @modelcontextprotocol/sdk | MCP SDK v1（Claude Desktop に対するサーバー面。`Server` クラス直接使用） |
 | @modelcontextprotocol/client | MCP SDK v2 クライアント（Worker に対するクライアント面。版 2026-07-28 に pin） |
+| ws | WebSocket クライアント（Worker の `/events` への接続） |
 
 Node.js `^20.19.0 || >=22.12.0` が必要（JSON の import 属性 `with { type: "json" }` を ExperimentalWarning なしで読める範囲）。
 
@@ -392,7 +393,7 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 | `worker/src/index.ts` | Cloudflare Worker エントリポイント |
 | `worker/src/mcp.ts` | MCP サーバー factory（ツール定義。リクエストごとに生成、テナントは props から解決） |
 | `worker/src/retired-do.ts` | 退役した WebhookMcpAgent クラス（過去 migration 制約のためだけに残す） |
-| `worker/src/store.ts` | WebhookStore DO（SQLite + SSE、テナント別インスタンス） |
+| `worker/src/store.ts` | WebhookStore DO（SQLite + WebSocket/SSE、テナント別インスタンス） |
 | `worker/src/tenant.ts` | TenantRegistry DO（installation-account マッピング、クォータ管理） |
 | `worker/src/oauth.ts` | Worker-hosted web OAuth 自前実装（metadata / client-metadata 文書 / register / 認可要求の開始 / 同意画面 / callback / token / 独自 token 検証 middleware） |
 | `worker/src/client-metadata.ts` | Client ID Metadata Document の URL 検証・SSRF 対策付き取得・文書検証・ブリッジ用文書（F7.13〜F7.16） |
