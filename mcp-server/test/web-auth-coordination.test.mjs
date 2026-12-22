@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { coordinateWebAuth, webAuthScope, WEB_AUTH_START_MS, WEB_AUTH_LIFETIME_MS } from "../server/web-auth-coordinator.js";
+import { withFreeScopes } from "./fixtures/free-scope.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check, ms = 8000) {
@@ -13,7 +14,11 @@ async function until(check, ms = 8000) {
   while (!await check()) { assert.ok(Date.now() < deadline, "coordination fixture timed out"); await wait(20); }
 }
 
-async function fixture(t) {
+function fixture(t) {
+  return withFreeScopes(() => createFixture(t), (f) => [[f.workerUrl, f.storage]]);
+}
+
+async function createFixture(t) {
   const storage = await mkdtemp(join(tmpdir(), "web-auth-coordination-"));
   const state = { starts: 0, browsers: 0, release: new Set(), deny: false };
   const server = createServer(async (req, res) => {
@@ -99,8 +104,9 @@ test("three Node processes share one pending flow and validated disk completion;
 });
 
 test("different targets and storage directories do not join pending flows", async (t) => {
-  const f = await fixture(t);
-  const other = await fixture(t);
+  const { f, other } = await withFreeScopes(
+    async () => ({ f: await createFixture(t), other: await createFixture(t) }),
+    ({ f, other }) => [[f.workerUrl, f.storage], [other.workerUrl, f.storage], [f.workerUrl, other.storage]]);
   const a = f.child();
   const b = f.child({ workerUrl: other.workerUrl });
   const c = f.child({ tokenDir: other.storage });

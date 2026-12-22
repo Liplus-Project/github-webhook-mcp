@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { withFreeScopes } from "./fixtures/free-scope.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check, ms = 8000) {
@@ -16,7 +17,11 @@ async function until(check, ms = 8000) {
   while (!await check()) { assert.ok(Date.now() < deadline, "bridge fixture timed out"); await wait(25); }
 }
 
-async function fixture(t, twin, { slow = false, cimd = false, bound = false, foreignEndpoint = null } = {}) {
+function fixture(t, twin, options) {
+  return withFreeScopes(() => createFixture(t, twin, options), (f) => [[f.workerUrl, f.tokenDir]]);
+}
+
+async function createFixture(t, twin, { slow = false, cimd = false, bound = false, foreignEndpoint = null } = {}) {
   const home = await mkdtemp(join(tmpdir(), "web-auth-bridge-"));
   const tokenDir = join(home, ".github-webhook-mcp");
   await mkdir(tokenDir);
@@ -106,7 +111,7 @@ require('node:module').syncBuiltinESMExports();`);
     }
     await rm(home, { recursive: true, force: true });
   });
-  return { bridge, state, tokenFile, tokenDir, browsers: async () =>
+  return { bridge, state, workerUrl, tokenFile, tokenDir, browsers: async () =>
     (await readFile(browserFile, "utf8").catch(() => "")).trim().split("\n").filter(Boolean) };
 }
 
