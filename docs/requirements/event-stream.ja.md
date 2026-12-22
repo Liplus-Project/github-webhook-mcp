@@ -15,6 +15,8 @@ Webhook イベントが保存された瞬間に、接続中のクライアント
   - MCP ツール R-4 の途中経過の除外はしない。
 - **R-4 接続の維持** — WebSocket ではクライアントが `ping` を送ると `{"pong": <時刻>}` を返す。SSE では 30 秒ごとに `{"heartbeat": <時刻>}` を送る。
 - **R-5 切断** — クライアントが切れたら、そのクライアントへの配信をやめ、複数アカウント分の上流の接続も閉じる。
+  - SSE では、切断に気づくのは切断後の送信（イベントか heartbeat）が失敗したとき。切断直後の送信は失敗しないことがあり、気づくまでに何回かの送信がかかりうる。1 つのアカウント分の送信が失敗したら、全アカウント分の上流を閉じる。
+  - 1 つのアカウントの上流が自分から終わっただけのときは、ほかのアカウントの配信を続ける。
 - **R-6 配送を保証しない** — 切断中や再接続までに保存されたイベントを、後から送り直さない。そのイベントは未処理のまま残り、ポーリング（ポーリングによる受け取り）で取得できる。
   - WebSocket は保存先が休止しても配信される。SSE は保存先の休止や退避のあいだに届いたイベントを取りこぼしうる。
 
@@ -29,7 +31,7 @@ Webhook イベントが保存された瞬間に、接続中のクライアント
 - **R-2** — 開いた直後の 1 通目が上の確認メッセージで、2 つのアカウントを読める token では `stores: 2` の確認が 1 通だけ届く。
 - **R-3** — 接続中にイベントを 1 件保存すると、概要付きのメッセージがちょうど 1 通届く。`requested` / `in_progress` の `workflow_run` も届く。2 つのアカウントのどちらに保存されても同じ接続に届く。
 - **R-4** — WebSocket で `ping` を送ると `pong` が返る。SSE では 30 秒ごとに heartbeat が届く。
-- **R-5** — 切れたクライアントがあっても、残りのクライアントへの配信は続く。
+- **R-5** — 切れたクライアントがあっても、残りのクライアントへの配信は続く。2 つのアカウントを読むクライアントが切れると、両方の上流が閉じる。SSE では、切断後に片方のアカウントだけへイベントを保存しても、送信の失敗で両方が閉じる。片方の上流が自分から終わっても、もう片方のイベントは届く。
 - **R-6** — 切断中に保存したイベントは再接続後に届かず、`list_pending_events` で未処理として返る。
 
 ## 確認方法
@@ -40,7 +42,7 @@ CI テストは `worker/test/` が `npm test` で実行する（`.github/workflo
 - **R-2** — `workers/event-stream.test.ts`「sends {status: connected} as the first WebSocket message for one account」「adds the WebSocket hint to the first SSE message for one account」「sends exactly one {status: connected, stores: 2} over WebSocket for a token reading two accounts」「sends exactly one {status: connected, stores: 2} over SSE for a token reading two accounts」。
 - **R-3** — `workers/store.test.ts`「broadcasts workflow intermediate actions even when the foreground hides them」。`workers/event-stream.test.ts`「sends one SSE message with the summary per stored event, workflow_run intermediates included」「delivers events of either of two accounts once each on one WebSocket connection」「delivers events of either of two accounts once each on one SSE connection」。
 - **R-4** — `workers/event-stream.test.ts`「answers a WebSocket ping with {pong: <time>}」「answers a WebSocket ping on a two-account connection」「schedules an SSE heartbeat every 30 seconds that sends {heartbeat: <time>}」（30 秒の間隔は保存先が設定するタイマーの値で確かめ、時間の経過は待たない）。
-- **R-5** — `workers/event-stream.test.ts`「keeps delivering to the remaining WebSocket client after another one closes」「keeps delivering to the remaining SSE client after another one disconnects」「closes the upstream connection to every account's store when a two-account WebSocket client closes」。複数アカウントの SSE で上流の接続を閉じることは未。
+- **R-5** — `workers/event-stream.test.ts`「keeps delivering to the remaining WebSocket client after another one closes」「keeps delivering to the remaining SSE client after another one disconnects」「closes the upstream connection to every account's store when a two-account WebSocket client closes」「closes the upstream connection to every account's store once an event for the first account alone follows a two-account SSE client's disconnect」「closes the upstream connection to every account's store once an event for the second account alone follows a two-account SSE client's disconnect」「keeps delivering the other account's events over SSE after one account's upstream closes on its own」「keeps delivering the other account's events over SSE after one account's upstream fails on its own」（SSE の切断は応答の本文の cancel で起こす。テスト環境では切断後の最初の送信が失敗する）。
 - **R-6** — `workers/event-stream.test.ts`「does not send an event stored while disconnected after reconnecting; it stays pending for polling」（WebSocket）。
 
 ## 実現

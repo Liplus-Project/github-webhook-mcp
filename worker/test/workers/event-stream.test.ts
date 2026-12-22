@@ -9,7 +9,7 @@
  * Workers pool. Only the OAuth KV is an in-memory stand-in: a token is seeded
  * into it in the same `token:` / `grant:` record shape `oauth-store.ts` writes.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
 import worker from "../../src/index.js";
 import { summarizeEvent } from "../../../shared/src/summarize.js";
@@ -40,8 +40,10 @@ const workerEnv = {
   GITHUB_CLIENT_SECRET: "test-client-secret",
 } as unknown as Parameters<typeof worker.fetch>[1];
 
+/** Every promise handed to waitUntil, in order; a multi-account SSE client adds one per upstream. */
+const background: Promise<unknown>[] = [];
 const ctx = {
-  waitUntil(promise: Promise<unknown>) { promise.catch(() => {}); },
+  waitUntil(promise: Promise<unknown>) { promise.catch(() => {}); background.push(promise); },
   passThroughOnException() {},
   props: {},
 } as unknown as ExecutionContext;
@@ -486,6 +488,97 @@ describe("event stream R-5: disconnecting", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   });
+
+});
+
+describe("event stream R-5: the upstreams of a multi-account SSE client", () => {
+  // When a stream with a read outstanding is cancelled or errors, workerd fires
+  // `unhandledrejection` for that read even though the Worker awaits it in a
+  // try/catch, then takes it back with `rejectionhandled`. Vitest fails the run
+  // on the first event alone. Here a rejection counts only if it is never taken
+  // back; afterAll fails on those.
+  const nodeProcess = (globalThis as any).process;
+  const unhandled = new Map<Promise<unknown>, unknown>();
+  const onRejection = (event: any) => { unhandled.set(event.promise, event.reason); };
+  const onHandled = (event: any) => { unhandled.delete(event.promise); };
+  let reporters: unknown[] = [];
+  beforeAll(() => {
+    reporters = nodeProcess.listeners("unhandledRejection");
+    for (const reporter of reporters) nodeProcess.off("unhandledRejection", reporter);
+    addEventListener("unhandledrejection", onRejection);
+    addEventListener("rejectionhandled", onHandled);
+  });
+  afterAll(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    removeEventListener("unhandledrejection", onRejection);
+    removeEventListener("rejectionhandled", onHandled);
+    for (const reporter of reporters) nodeProcess.on("unhandledRejection", reporter);
+    expect([...unhandled.values()].map(String)).toEqual([]);
+  });
+
+  // An SSE upstream is watched from the store's side: the writer it broadcasts
+  // to settles `closed` once the other end is gone. The size of `sseWriters` is
+  // not the measure: the store drops a dead writer only at its own next send.
+  type Upstream = { writer: WritableStreamDefaultWriter<Uint8Array>; ended: boolean };
+  type SseStore = { sseWriters: Set<Upstream["writer"]>; upstream?: Upstream };
+
+  /** Start watching the one SSE upstream open to `accountId`'s store. */
+  const watchUpstream = (accountId: number) =>
+    runInDurableObject(storeOf(accountId), (instance) => {
+      const store = instance as unknown as SseStore;
+      expect(store.sseWriters.size).toBe(1);
+      const [writer] = store.sseWriters;
+      const upstream: Upstream = { writer, ended: false };
+      const end = () => { upstream.ended = true; };
+      writer.closed.then(end, end);
+      store.upstream = upstream;
+    });
+  const upstreamEnded = (accountId: number) =>
+    runInDurableObject(storeOf(accountId), (instance) => (instance as unknown as SseStore).upstream!.ended);
+
+  for (const which of ["first", "second"] as const) {
+    it(`closes the upstream connection to every account's store once an event for the ${which} account alone follows a two-account SSE client's disconnect`, async () => {
+      const [a, b] = [newAccount(), newAccount()];
+      const sse = await openSse(await tokenFor([a, b]));
+      await sse.inbox.waitFor((m) => m.status === "connected");
+      await watchUpstream(a);
+      await watchUpstream(b);
+      await sse.close();
+      expect([await upstreamEnded(a), await upstreamEnded(b)]).toEqual([false, false]);
+      // One event is enough here: in this runtime the first send after the cancel
+      // fails. Over a real connection it can take several sends (R-5).
+      await ingest(which === "first" ? a : b, makeEvent(`r5-sse-gone-${which}`));
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        const ended = [await upstreamEnded(a), await upstreamEnded(b)];
+        if (ended[0] && ended[1]) break;
+        if (Date.now() > deadline) throw new Error(`upstream streams ended: ${JSON.stringify(ended)}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    });
+  }
+
+  for (const how of ["closes", "fails"] as const) {
+    it(`keeps delivering the other account's events over SSE after one account's upstream ${how} on its own`, async () => {
+      const [a, b] = [newAccount(), newAccount()];
+      const from = background.length;
+      const sse = await openSse(await tokenFor([a, b]));
+      const pumps = background.slice(from);
+      expect(pumps).toHaveLength(2);
+      try {
+        await sse.inbox.waitFor((m) => m.status === "connected");
+        await watchUpstream(a);
+        await runInDurableObject(storeOf(a), async (instance) => {
+          const { writer } = (instance as unknown as SseStore).upstream!;
+          await (how === "closes" ? writer.close() : writer.abort(new Error("store gone"))).catch(() => {});
+        });
+        // The Worker has seen the end of a's upstream once a's pump settles.
+        await pumps[0];
+        await ingest(b, makeEvent(`r5-sse-other-${how}`));
+        await sse.inbox.delivered(`r5-sse-other-${how}`);
+      } finally { await sse.close(); }
+    });
+  }
 });
 
 // ── R-6 ──────────────────────────────────────────────────────────────
