@@ -267,10 +267,10 @@ Cloudflare WAF でセキュリティルールを設定すると、Worker 到達�
 Webhook エンドポイントへのアクセスを GitHub の IP 範囲に制限:
 
 - **対象パス:** `/webhooks/github`
-- **条件:** `(http.request.uri.path eq "/webhooks/github") and not (ip.src in { 140.82.112.0/20 185.199.108.0/22 192.30.252.0/22 143.55.64.0/20 })`
+- **条件:** `(http.request.uri.path eq "/webhooks/github") and not (ip.src in { 9.234.106.48/28 9.234.98.160/28 9.234.98.176/28 192.30.252.0/22 185.199.108.0/22 140.82.112.0/20 143.55.64.0/20 2a0a:a440::/29 2606:50c0::/32 })`
 - **アクション:** Block
 
-> **注意:** GitHub の IP 範囲は変更される場合があります。最新の情報は `https://api.github.com/meta` の `hooks` フィールドで確認してください。
+> **注意:** 上の範囲は `https://api.github.com/meta` の `hooks` フィールドの値です（2026-12-22 確認）。GitHub の IP 範囲は変更される場合があり、ルールに無い範囲からの本物の配信はブロックされます。最新の範囲は `gh api meta --jq '.hooks[]'` で確認し、IPv4 と IPv6 のすべてをルールに入れてください。
 
 #### レートリミット
 

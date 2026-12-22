@@ -267,10 +267,10 @@ Security rules in Cloudflare WAF block invalid requests before they reach the Wo
 Restrict access to the webhook endpoint to GitHub's IP ranges:
 
 - **Target path:** `/webhooks/github`
-- **Expression:** `(http.request.uri.path eq "/webhooks/github") and not (ip.src in { 140.82.112.0/20 185.199.108.0/22 192.30.252.0/22 143.55.64.0/20 })`
+- **Expression:** `(http.request.uri.path eq "/webhooks/github") and not (ip.src in { 9.234.106.48/28 9.234.98.160/28 9.234.98.176/28 192.30.252.0/22 185.199.108.0/22 140.82.112.0/20 143.55.64.0/20 2a0a:a440::/29 2606:50c0::/32 })`
 - **Action:** Block
 
-> **Note:** GitHub's IP ranges may change. Check the `hooks` field of `https://api.github.com/meta` for the current values.
+> **Note:** The ranges above are the `hooks` field of `https://api.github.com/meta`, checked 2026-12-22. GitHub may change them, and this rule blocks genuine deliveries from any range it does not list. List the current ranges with `gh api meta --jq '.hooks[]'` and put all of them, IPv4 and IPv6, in the rule.
 
 #### Rate limits
 
