@@ -113,7 +113,35 @@ Deploy your own Cloudflare Worker instance to keep full control over webhook pro
 
 Fork the [github-webhook-mcp](https://github.com/Liplus-Project/github-webhook-mcp) repository to your GitHub account.
 
-### 2. Create a project in Cloudflare Workers & Pages
+### 2. Create the KV namespace
+
+Create the KV namespace used to store OAuth tokens.
+You can create it from the Cloudflare dashboard or with the wrangler CLI.
+
+**Dashboard:**
+
+1. **Workers & Pages** → **KV** → **Create a namespace**
+2. Enter `OAUTH_KV` as the namespace name and create it
+3. Note the namespace ID shown after creation
+
+**wrangler CLI:**
+
+```bash
+cd worker
+npx wrangler kv namespace create OAUTH_KV
+```
+
+Either way, replace the existing `id` of the `OAUTH_KV` binding in `worker/wrangler.toml` (the operator's namespace) with your own KV namespace ID:
+
+```toml
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "<paste the KV namespace ID here>"
+```
+
+Commit and push the change to your fork's `main` branch before going on to step 3, so that the first deploy already uses your own namespace.
+
+### 3. Create a project in Cloudflare Workers & Pages
 
 Create a Worker from the Cloudflare dashboard and connect it to your GitHub repository:
 
@@ -142,34 +170,6 @@ The deploy creates the following automatically:
 - SQLite migrations are applied automatically
 
 MCP tools are served per request, not from a Durable Object (the stateless core of protocol version 2026-07-28). The `WebhookMcpAgent` class remains only because of past migration constraints and receives no traffic.
-
-### 3. Create the KV namespace
-
-Create the KV namespace used to store OAuth tokens.
-You can create it from the Cloudflare dashboard or with the wrangler CLI.
-
-**Dashboard:**
-
-1. **Workers & Pages** → **KV** → **Create a namespace**
-2. Enter `OAUTH_KV` as the namespace name and create it
-3. Note the namespace ID shown after creation
-
-**wrangler CLI:**
-
-```bash
-cd worker
-npx wrangler kv namespace create OAUTH_KV
-```
-
-Either way, replace the existing `id` of the `OAUTH_KV` binding in `worker/wrangler.toml` (the operator's namespace) with your own KV namespace ID:
-
-```toml
-[[kv_namespaces]]
-binding = "OAUTH_KV"
-id = "<paste the KV namespace ID here>"
-```
-
-Commit and push the change; the automatic deploy picks up the KV binding.
 
 ### 4. Create and configure the GitHub App
 

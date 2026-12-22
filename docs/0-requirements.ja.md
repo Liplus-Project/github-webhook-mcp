@@ -250,7 +250,7 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 | N1.4 | Webhook エンドポイントは多層防御で DDoS/課金攻撃を防止する: IP allowlist → per-IP rate limit → signature → tenant resolution → per-tenant quota |
 | N1.5 | GitHub IP allowlist（api.github.com/meta の hooks フィールド）で非 GitHub IP を最外層でブロックする（github-ip.ts） |
 | N1.6 | Per-IP rate limit はインメモリ sliding window で Worker isolate 内に実装する（rate-limit.ts） |
-| N1.7 | Per-tenant quota は TenantRegistry DO で atomic check-and-increment により管理し、単一テナントの無制限ストレージ消費を防止する |
+| N1.7 | Per-tenant quota は TenantRegistry DO で atomic check-and-increment により管理し、テナントごとの受信件数を 1 時間単位で制限する（1 時間ごとに数え直す。保存量の上限ではない） |
 | N1.8 | Cloudflare WAF カスタムルールによる外部 IP ブロックを推奨する（Worker 到達前にブロックし CPU 課金を削減） |
 | N1.9 | OAuth の認可要求は開始した client と user_code を入力したブラウザに束縛する（F7.3〜F7.5・F7.17）。ローカルブリッジは Worker 由来の URL を同一 origin に限り（F7.18）、shell を通さずにブラウザを起動する（F7.9） |
 
@@ -258,7 +258,7 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 
 | ID | 項目 | ソース | デフォルト |
 |----|------|--------|-----------|
-| N2.1 | Worker URL | `WEBHOOK_WORKER_URL` 環境変数 | なし（必須） |
+| N2.1 | Worker URL | `WEBHOOK_WORKER_URL` 環境変数 | `https://github-webhook.smgjp.com`（運営者のインスタンス。自前で立てる場合は自分の Worker URL の設定が必須） |
 | N2.2 | シークレット | Cloudflare Secret `GITHUB_WEBHOOK_SECRET` | なし（検証スキップ） |
 | N2.3 | チャンネル通知の有効/無効 | `WEBHOOK_CHANNEL` | 有効（`0` で無効） |
 | N2.4 | カスタムドメイン | `github-webhook.smgjp.com` | Cloudflare Worker のカスタムドメインとして設定済み |
