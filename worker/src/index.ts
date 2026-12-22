@@ -157,9 +157,9 @@ export default {
     const url = new URL(request.url);
 
     // ── OAuth endpoints ────────────────────────────────────────
-    // oauth.ts owns metadata discovery, registration, device authorization,
-    // token issuance/refresh, and the 410 Gone responses for the removed
-    // /oauth/authorize + /oauth/callback endpoints.
+    // oauth.ts owns metadata discovery, client metadata, registration, the web
+    // authorization flow (start, consent page, GitHub callback), and token
+    // issuance/refresh.
     if (
       url.pathname.startsWith("/oauth/") ||
       url.pathname === "/.well-known/oauth-authorization-server"
