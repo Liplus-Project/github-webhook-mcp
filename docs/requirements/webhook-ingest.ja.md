@@ -12,7 +12,9 @@ GitHub App から届く Webhook を、GitHub 以外からの送信・改ざん�
 - **R-2 検査の順序** — 送信元 IP（R-3）→ IP ごとの頻度（R-4）→ 署名（R-5）→ 本文とテナント（R-6）→ テナントのクォータ（R-7）の順に検査し、どこかで落ちたらそれ以降の検査も保存もしない。
 - **R-3 送信元 IP** — `CF-Connecting-IP` が GitHub の Webhook 送信元範囲（`api.github.com/meta` の `hooks`）に入らなければ `403` を返す。
   - 範囲は 1 時間キャッシュし、取得できないときは組み込みの範囲を使う。
-  - `CF-Connecting-IP` が無いとき（`wrangler dev` などのローカル実行）と、IPv4 として読めないアドレス（IPv6 を含む）は通す。
+  - IPv4 は IPv4 の範囲と、IPv6 は IPv6 の範囲と照合する。IPv6 は省略形・大文字小文字の違いを同じアドレスとして扱い、IPv4 射影アドレス（`::ffff:a.b.c.d`）は IPv4 として照合する。
+  - アドレスとして読めない値（空文字を含む）は `403` を返す。
+  - `CF-Connecting-IP` が無いとき（`wrangler dev` などのローカル実行）は通す。
 - **R-4 IP ごとの頻度** — 同じ IP からの受信が 1 分間に 300 件を超えたら、`429` と `Retry-After: 60` を返す。数は Worker の isolate ごとに持ち、isolate をまたいでは数えない。
 - **R-5 署名** — Secret `GITHUB_WEBHOOK_SECRET` が設定されているとき、`X-Hub-Signature-256` を本文の HMAC-SHA256 と定数時間で照合し、一致しない・形が違う（`sha256=` と 64 桁の 16 進数でない）ときは `403` を返す。Secret が無いときは照合しない。
 - **R-6 本文とテナント** — 本文が JSON として読めなければ `400`、`installation.id` が無ければ `400` を返す。インストールからアカウントを引けなければ `404` を返す。
@@ -30,7 +32,7 @@ GitHub App から届く Webhook を、GitHub 以外からの送信・改ざん�
 
 - **R-1** — 正しい Webhook に対して `202` が返り、本文の `id` が `X-GitHub-Delivery` と一致し、同じ ID のイベントが保存される。ヘッダが無いときは UUID 形式の ID が返る。
 - **R-2** — 署名の誤った要求をクォータ超過のアカウントに送ると `403` が返り（署名で止まる）、クォータの数は増えない。
-- **R-3** — GitHub の範囲外の IPv4 からの要求は `403` になる。範囲内の IP・`CF-Connecting-IP` の無い要求・IPv6 は通る。`api.github.com/meta` が取れないときも組み込みの範囲で判定される。
+- **R-3** — GitHub の範囲外の IPv4・IPv6 からの要求と、アドレスとして読めない値の要求は `403` になる。範囲内の IPv4・IPv6・IPv4 射影アドレスと、`CF-Connecting-IP` の無い要求は通る。`api.github.com/meta` が取れないときも組み込みの範囲で判定される。
 - **R-4** — 同じ IP から 1 分間に 301 件目で `429` と `Retry-After: 60` が返り、1 分たつと再び通る。
 - **R-5** — 改ざんした本文、別の Secret で作った署名、`sha256=` の無い署名、長さや文字の違う署名はいずれも `403` になり、保存されない。Secret が未設定なら署名が無くても通る。
 - **R-6** — 壊れた JSON と `installation.id` の無い本文は `400`、未登録のインストールは `404` になる。`installation.created` の後は、そのインストールのイベントがそのアカウントに保存される。
@@ -42,7 +44,7 @@ CI テストは `worker/test/` が `npm test` で実行する（`.github/workflo
 
 - **R-1** — `workers/webhook-ingest.test.ts`「accepts a delivery with 202 and the X-GitHub-Delivery id, and stores it under that id」「generates a UUID id when X-GitHub-Delivery is absent, and types a missing X-GitHub-Event as unknown」。
 - **R-2** — `workers/webhook-ingest.test.ts`「stops at the signature (403) for an over-quota account without counting the request」「stops at the source IP (403) before the body is read」。
-- **R-3** — `github-ip.test.ts`「matches an address inside a /20 range」「respects /20 range boundaries」「rejects an address outside every CIDR」「IPv6 client address passes through as true」「unparseable IPv4 (octet > 255) passes through as true」「isGitHubWebhookIP allows requests without CF-Connecting-IP (local dev)」「isGitHubWebhookIP allows a GitHub-range IP via the fallback list」「isGitHubWebhookIP blocks a non-GitHub IP via the fallback list」。`403` の応答は `workers/webhook-ingest.test.ts`「rejects an IPv4 outside the GitHub ranges with 403 (built-in ranges when api.github.com/meta is unreachable)」「accepts an IP inside the GitHub ranges, a request without CF-Connecting-IP, and an IPv6 address」。
+- **R-3** — `github-ip.test.ts`「matches an address inside a /20 range」「respects /20 range boundaries」「rejects an address outside every CIDR」「reads … as the listed address」「rejects …, next to a listed address or range」「rejects …, which is not an address」「matches an address only against ranges of its own family」「skips an unreadable range and still matches the others」「isGitHubWebhookIP allows requests without CF-Connecting-IP (local dev)」「isGitHubWebhookIP allows a GitHub-range IP via the fallback list」「isGitHubWebhookIP blocks a non-GitHub IP via the fallback list」「isGitHubWebhookIP blocks an empty CF-Connecting-IP」「the fallback list covers every published GitHub hook range, and nothing next to them」。`403` の応答は `workers/webhook-ingest.test.ts`「rejects an address outside the GitHub ranges, or unreadable, with 403 (built-in ranges when api.github.com/meta is unreachable)」「accepts an IPv4, IPv4-mapped or IPv6 address inside the GitHub ranges, and a request without CF-Connecting-IP」。
 - **R-4** — `rate-limit.test.ts`「webhook limiter allows exactly 300 requests then blocks」「counter resets after the window expires」「rateLimitResponse returns 429 with Retry-After: 60」。
 - **R-5** — `signature.test.ts`「accepts GitHub's published example vector」「rejects when the body was tampered after signing」「rejects when verified with a different secret」「rejects a signature without the sha256= prefix」「rejects an empty signature string」「rejects a sha256=-prefixed hex of the wrong length」「rejects a sha256=-prefixed non-hex string of the right length」。入口での `403` と Secret 未設定の扱いは `workers/webhook-ingest.test.ts`「accepts a correctly signed delivery」「rejects tampered, wrong-secret, unprefixed, wrong-length and non-hex signatures with 403 and stores none」「does not check the signature when GITHUB_WEBHOOK_SECRET is unset」。
 - **R-6** — 対応の登録と解除は `workers/tenant.test.ts`「registers an installation and resolves it to tenant info」「returns 404 when resolving an unknown installation」「reports has_other_installations=false when the account's last installation is removed」。入口での応答は `workers/webhook-ingest.test.ts`「answers 400 for a body that is not JSON」「answers 400 for a payload without installation.id」「answers 404 for an installation that is not registered」「after installation.created, stores that installation's events (the created event included) for its account」「installation.deleted removes the mapping and stores the deleted event for the account」。
