@@ -1,6 +1,6 @@
 /**
  * WebhookStore Durable Object — single-instance event storage.
- * Webhook data is ingested here and queried by McpAgent tools.
+ * Webhook data is ingested here and queried by the MCP tools (mcp.ts), served per request.
  * Uses Hibernatable WebSocket API for real-time event delivery.
  */
 import { DurableObject } from "cloudflare:workers";

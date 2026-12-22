@@ -1,7 +1,7 @@
 /**
  * Cross-store merge for the batched mark_processed form (#245).
  *
- * Kept out of agent.ts so it can be unit-tested without the McpAgent /
+ * Kept out of mcp.ts so it can be unit-tested without the MCP server /
  * Durable Object runtime: the merge is where a batch's per-id verdict is
  * actually decided, and that decision is easy to get subtly wrong under
  * multi-account fan-out.

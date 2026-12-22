@@ -109,7 +109,7 @@ export interface OAuthEnv {
 /**
  * Result of validating an access token on a protected request.
  * Callers attach `props` to the execution context so downstream handlers
- * (McpAgent, /events) can read the GitHub identity.
+ * (/mcp, /events) can read the GitHub identity.
  */
 export interface AuthContext {
   grant: GrantRecord;

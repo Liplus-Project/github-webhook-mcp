@@ -267,20 +267,22 @@ MCP 2026-07-28 の deprecated レジストリ 6 件のうち本 repo に該当�
 | N2.7 | 処理済みイベント保持期間 | `PURGE_AFTER_DAYS` 環境変数（wrangler.toml `[vars]`） | `3`（日）。`mark_processed` 時および DO Alarm sweep 時に保持期間超過の処理済みイベントを削除。`0` で処理済みを即削除 |
 | N2.8 | 未処理イベント保持期間 | `UNPROCESSED_PURGE_AFTER_DAYS` 環境変数（wrangler.toml `[vars]`） | `90`（日）。DO Alarm sweep 時に保持期間超過の未処理イベントを削除。`0` で未処理を即削除。処理済み（3 日）より長いのは未読データ消失の安全域（非対称は意図的） |
 
-**GitHub Webhook 購読イベント:**
+**GitHub Webhook 購読イベント（運営者の GitHub App）:**
+
+購読は GitHub App の設定で決まり、このリポジトリには設定が無い。Worker は種類で受信を絞らない。「受信を確認」は、運営者の Worker から実際に届いたイベントで確かめたもの（2026-12-22）。自前で立てる場合の選び方は [installation.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md) に置く。
 
 | イベント | 状態 |
 |---------|------|
-| Discussion | 有効 |
-| Discussion comment | 有効 |
-| Issue comment | 有効 |
-| Pull request review | 有効 |
-| Pull request review comment | 有効 |
-| Pull request review thread | 有効 |
-| Workflow run | 有効 |
-| Issues | 削除済み（未購読） |
-| Pull request | 削除済み（未購読） |
-| Sub issues | 削除済み（未購読） |
+| Issues | 受信を確認 |
+| Issue comment | 受信を確認 |
+| Pull request | 受信を確認 |
+| Pull request review | 受信を確認 |
+| Workflow run | 未確認 |
+| Pull request review comment | 未確認 |
+| Pull request review thread | 未確認 |
+| Discussion | 未確認 |
+| Discussion comment | 未確認 |
+| Sub issues | 未確認 |
 
 ### N3. 制約
 
@@ -311,6 +313,7 @@ OAuth 実装は自前（`worker/src/oauth.ts` + `worker/src/oauth-store.ts`）�
 | @modelcontextprotocol/sdk | MCP SDK v1（Claude Desktop に対するサーバー面。`Server` クラス直接使用） |
 | @modelcontextprotocol/client | MCP SDK v2 クライアント（Worker に対するクライアント面。版 2026-07-28 に pin） |
 | ws | WebSocket クライアント（Worker の `/events` への接続） |
+| zod | `@modelcontextprotocol/sdk` が要求する peer 依存（ブリッジのコードは直接 import しない） |
 
 Node.js `^20.19.0 || >=22.12.0` が必要（JSON の import 属性 `with { type: "json" }` を ExperimentalWarning なしで読める範囲）。
 
@@ -361,23 +364,22 @@ npx のキャッシュ解決挙動そのものは本リポジトリの管理外�
 
 | チャネル | 用途 | ステータス | 要件 |
 |---------|------|-----------|------|
-| Anthropic Desktop Extensions Directory | Claude Desktop ローカル mcpb 配布 | 申請済み（2026-04-02） | 公開 GitHub リポジトリ、Node.js、manifest.json、推奨 MIT ライセンス |
-| Anthropic Remote MCP Server Directory | リモート MCP サーバー配布 | 未申請 | OAuth 2.0、HTTPS、ツール安全性アノテーション |
+| Anthropic Connectors Directory（ローカル） | Claude Desktop ローカル mcpb 配布 | 申請済み（2026-04-02、結果の記録なし）。今のディレクトリは MCPB 単体の申請を受け付けない | ローカルサーバーはプラグインに含めて申請する |
+| Anthropic Connectors Directory（リモート） | リモート MCP サーバー配布 | 未申請（2026-04-05 時点の記録） | HTTPS、OAuth 2.0、全ツールに `title` と `readOnlyHint` / `destructiveHint` |
 | npm レジストリ | CLI / Codex 向け npx 配布 | 稼働中 | npm publish（リリースのワークフローで公開、[requirements/release.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/release.md)） |
-| MCP Community Registry (registry.modelcontextprotocol.io) | コミュニティ発見チャネル | 将来 | 未定 |
+| MCP Community Registry (registry.modelcontextprotocol.io) | コミュニティ発見チャネル | 登録済み（0.8.2、2026-04-02）。以後の版は登録していない | `mcp-server/server.json`、`mcp-server/package.json` の `mcpName`、`mcp-publisher` での登録（リリースのワークフローには含まれない） |
 
-申請フォーム:
-- Desktop Extensions: [MCPB Desktop Extensions Submission Form](https://forms.gle/mcpb-desktop-extensions)
-- Remote MCP Server: [Remote MCP Server Submission Form](https://forms.gle/remote-mcp-server)
+ディレクトリの申請窓口と要件は [Submit a connector to the directory](https://claude.com/docs/connectors/building/submission) を参照（2026-12-22 に確認）。
 
-各チャネルの申請経緯と詳細ステータスは tips issue #175 を参照。
+申請の経緯は tips issue #175、Community Registry への登録は #136 を参照。
 
 ## Infrastructure
 
 | コンポーネント | 用途 |
 |---------------|------|
-| Cloudflare Worker | webhook 受信 + MCP サーバー |
-| Cloudflare Durable Objects | イベント永続化 (SQLite) + WebSocket/SSE |
+| Cloudflare Worker | webhook 受信 + MCP サーバー + OAuth |
+| Cloudflare Durable Objects | イベント永続化 (SQLite) + WebSocket/SSE、テナント管理 |
+| Cloudflare KV | OAuth の client・token・grant などの保存 |
 | GitHub Webhook | イベント送信元 |
 | MCPB | Claude Desktop 向けローカルブリッジ配布 |
 | npx | CLI/Codex 向けローカルブリッジ配布 |
