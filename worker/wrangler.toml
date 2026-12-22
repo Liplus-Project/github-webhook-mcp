@@ -76,7 +76,8 @@ id = "67611ab57f734f1c9a0b5d5a96f65e78"
 #
 #   Note: The ranges are the "hooks" field of https://api.github.com/meta,
 #   checked 2026-12-22. List the current ones with: gh api meta --jq '.hooks[]'
-#   A range missing here blocks genuine deliveries. The Worker's github-ip.ts fetches these dynamically,
+#   A range missing here blocks genuine deliveries.
+#   The Worker's github-ip.ts fetches the ranges dynamically,
 #   but WAF rules use static IPs and must be updated manually.
 #
 # Additional recommended rules:
