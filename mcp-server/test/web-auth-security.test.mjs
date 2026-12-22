@@ -16,6 +16,7 @@ import {
   validateOAuthMetadata,
 } from "../server/web-auth-security.js";
 import { coordinateWebAuth } from "../server/web-auth-coordinator.js";
+import { withFreeScopes } from "./fixtures/free-scope.mjs";
 
 const WORKER = "https://worker.example.com";
 
@@ -169,8 +170,11 @@ test("a Worker without web_authorization_endpoint gets the earlier same-origin r
 });
 
 test("the coordinator carries the user_code to waiters and refuses a malformed one", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "gwm-sec-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await withFreeScopes(async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gwm-sec-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    return dir;
+  }, (dir) => [["https://coord-ok.example.com", dir], ["https://coord-bad.example.com", dir]]);
 
   const seen = [];
   const tokens = await coordinateWebAuth({
