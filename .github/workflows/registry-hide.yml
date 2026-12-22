@@ -1,0 +1,22 @@
+# One-off for #325: hide the MCP Community Registry entry. Never merged to main.
+name: Hide registry entry
+on:
+  push:
+    branches: [325-hide-registry-entry]
+permissions:
+  id-token: write
+jobs:
+  hide:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set -euo pipefail
+          f=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSLO "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/$f"
+          echo "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  $f" | sha256sum -c -
+          tar -xzf "$f" mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher status --status deleted \
+            --message "Not listed for now. See the GitHub repository for current releases." \
+            io.github.Liplus-Project/github-webhook-mcp 0.8.2
+          ./mcp-publisher logout
