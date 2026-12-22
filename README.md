@@ -8,7 +8,7 @@ Real-time GitHub webhook notifications for Claude via Cloudflare Worker + Durabl
 GitHub ──POST──▶ Cloudflare Worker ──▶ Durable Object (SQLite)
                                            │
                                            ├── MCP tools (Streamable HTTP)
-                                           ├── WebSocket real-time stream
+                                           ├── WebSocket / SSE real-time stream
                                            │
                           ┌────────────────┘
                           │

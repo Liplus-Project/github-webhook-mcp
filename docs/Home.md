@@ -8,16 +8,16 @@ Cloudflare Worker + Durable Object による、リアルタイム GitHub Webhook
 GitHub --POST--> Cloudflare Worker --> Durable Object (SQLite)
                                            |
                                            +-- MCP tools (Streamable HTTP)
-                                           +-- SSE real-time stream
+                                           +-- WebSocket / SSE real-time stream
                                            |
                           +----------------+
                           |
      Desktop / Codex: .mcpb local bridge --> polling via MCP tools
-     Claude Code CLI: .mcpb local bridge --> SSE -> channel notifications
+     Claude Code CLI: .mcpb local bridge --> WebSocket -> channel notifications
 ```
 
 - **Cloudflare Worker** が GitHub Webhook を受信し、署名を検証し、Durable Object の SQLite にイベントを保存します。
-- **ローカル MCP ブリッジ** (.mcpb) は Worker へのツール呼び出しをプロキシし、オプションで SSE を使ったリアルタイムチャンネル通知をリッスンします。
+- **ローカル MCP ブリッジ** (.mcpb) は Worker へのツール呼び出しをプロキシし、オプションで WebSocket を使ったリアルタイムチャンネル通知をリッスンします。
 - ローカル Webhook レシーバーやトンネルは不要です。
 
 ## はじめに
