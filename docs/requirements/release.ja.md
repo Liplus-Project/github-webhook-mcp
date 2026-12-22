@@ -31,12 +31,13 @@
   - npm の公開に失敗した: 下書きを消し、何も公開されていない。同じ入力でもう一度走らせてよい。
   - npm は受け取り、リリースの公開に失敗した: 下書きを消し、npm にはその版が残る。同じ入力でもう一度走らせると、手順 5 で npm がその版を同じバイトで持つこと（`dist.integrity` が確かめた tarball の SHA-512 と一致すること）を確かめ、npm には公開し直さず、リリースを公開する。
   - npm がその版を別のバイトで持つ: 下書きを作る前に止まる。その版はリリースできない。版を pull request で上げ（R-2）、新しい候補で受入をやり直す。
+- **R-6 npm の公開認証** — npm への公開は Trusted Publishing（OIDC）で行う。npm の Trusted Publisher は、組織 `Liplus-Project`、リポジトリ `github-webhook-mcp`、ワークフローのファイル名 `cd.yml` で登録し、`npm publish` を許可する。リリースのワークフローはこのファイル名のまま変えない。`id-token: write` は `cd.yml` の `release` ジョブだけに与える。公開に長期の npm トークン（`NODE_AUTH_TOKEN` / `NPM_TOKEN`）を渡さない。ジョブは Node.js 24 で走らせ、付属の npm が Trusted Publishing に要る版（npm 11.5.1 以上）を満たす。
 
 ## 適用範囲
 
 - このリポジトリの GitHub Actions（`.github/workflows/ci.yml`・`cd.yml`）と、ワークフローが走らせるスクリプト（`scripts/package-versions.mjs`・`scripts/release-verified.mjs`）。
 - リリースを作るか、いつ作るかは人の判断であり、ここでは扱わない（扱うのは、何を配り、公開の前に何を確かめるか）。
-- npm の公開にはリポジトリの secret `NPM_TOKEN` を使う。リリースは `GITHUB_TOKEN` で作るので、`release` イベントは要らない。
+- Trusted Publisher の登録は人が npm の画面で行い、ここでは扱わない。リリースは `GITHUB_TOKEN` で作るので、`release` イベントは要らない。
 - Worker（Cloudflare）のデプロイはリリースとは別であり、ここでは扱わない。
 
 ## 合格条件
@@ -46,16 +47,18 @@
 - **R-3** — `acceptance` issue の本文に `candidate:` の行が一つあり、合格した候補の結果のコメントに `commit:`・`mcpb:`・`npm:`・`verdict: passed` の行がある。
 - **R-4** — 今の候補の結果のコメントが CI の artifact と版に一致するとき、そのコミットの CI の MCPB が付いたリリースが公開され、tarball が npm にあり、タグはそのコミットを指す。挙げた失敗のどれでも、リリースは公開されず、npm には何も届かず、下書きは残らない。ワークフローにビルドの段は無く、コミットも SHA-256 も入力に取らない。
 - **R-5** — npm の公開の失敗では下書きが残らない。npm が受け取りリリースの段が失敗した後、二度目の run はリリースだけを公開する。npm が別のバイトを持つとき、下書きは作られない。
+- **R-6** — `cd.yml` は npm のトークンを渡さず、`id-token: write` を持つのはその `release` ジョブだけである。npm に公開された版は、Trusted Publisher が GitHub Actions であることを示す。
 
 ## 確認方法
 
-CI は `scripts/test/` を `node --test` で走らせる（`.github/workflows/ci.yml`）。R-1 と R-4 のワークフローのテストは `ci.yml`・`cd.yml` の書き方を読んで照合し、ワークフローそのものは走らせない。R-4 と R-5 の振る舞いは、`scripts/release-verified.mjs` を偽の `gh` と偽の `npm` で走らせて確かめる。
+CI は `scripts/test/` を `node --test` で走らせる（`.github/workflows/ci.yml`）。R-1・R-4・R-6 のワークフローのテストは `ci.yml`・`cd.yml` の書き方を読んで照合し、ワークフローそのものは走らせない。R-4 と R-5 の振る舞いは、`scripts/release-verified.mjs` を偽の `gh` と偽の `npm` で走らせて確かめる。
 
 - **R-1** — `release-workflows.test.mjs`「release R-1: CI packs the MCPB and the npm tarball and keeps them as the commit's artifact」「release R-1: the CI gate waits on the package job」。`mcpb pack` と `npm pack` が二つのファイル名を作ることは、`package` のジョブそのもの（`if-no-files-found: error` の `upload-artifact`）が確かめる。
 - **R-2** — `release-verified.test.mjs`「release R-2: the four version fields must agree」、R-4 の「a commit whose package files carry another version」の場合。CI が版を書かないことは `release-workflows.test.mjs`「release R-1: CI packs …」と「release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script」。
 - **R-3** — `release-verified.test.mjs`「release R-3: the record needs each of commit, mcpb, npm and verdict exactly once」と、候補の行と判定についての R-4 の各場合。各リリースの `acceptance` issue がこの形で書かれていることは未（issue の記録であり、テストから読まない）。
 - **R-4** — `release-workflows.test.mjs`「release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script」（コミットと hash の入力が無いことを含む）、`release-verified.test.mjs`「release R-4: matching packages go draft, attach, npm publish, then publish the release, in that order」「release R-4: a prerelease tag fails with the reason and publishes nothing」、すべての「release R-4: … fails with the reason and publishes nothing」、「release R-4: an attach failure deletes the draft and publishes nothing」「release R-4: the inputs take a tag and a comment, never a commit or a hash」「release R-4: cleanup deletes a draft left by a killed run and never a published release」。本物の GitHub と npm の上でリリースが作られることは未（リリースしないと走らない。最初のリリースで確かめる）。
 - **R-5** — `release-verified.test.mjs`「release R-5: npm already holding the verified bytes is not published again; the release still is」「release R-5: npm holding other bytes for the version stops the run before a draft is made」「release R-5: an npm publish failure deletes the draft and publishes nothing」「release R-5: a release publish failure after npm deletes the draft, and a rerun publishes only the release」。
+- **R-6** — `release-workflows.test.mjs`「release R-6: the release job publishes to npm by OIDC, with no npm token」。npm が OIDC での公開を受け取ることは未（リリースしないと走らず、npm 側の登録はテストから読めない）。次のリリースで、npm registry のその版の `_npmUser.trustedPublisher` で確かめる。
 
 ## 実現
 

@@ -1,4 +1,4 @@
-// docs/requirements/release.md R-1 and R-4: what the workflows are written to do,
+// docs/requirements/release.md R-1, R-4 and R-6: what the workflows are written to do,
 // read from .github/workflows/ci.yml and cd.yml. The workflows are not run here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -50,5 +50,18 @@ test("release R-4: the release workflow is started by hand, builds nothing, and 
   assert.doesNotMatch(cd, /mcpb pack|npm pack|npm ci|npm install|npm version|npm publish|upload-artifact|gh release (create|upload)/, "nothing is built or published outside the script");
   assert.match(cd, /run: node scripts\/release-verified\.mjs\n/);
   assert.match(cd, /if: \$\{\{ failure\(\) \|\| cancelled\(\) \}\}\n\s+run: node scripts\/release-verified\.mjs cleanup/);
-  assert.match(cd, /NODE_AUTH_TOKEN: \$\{\{ secrets\.NPM_TOKEN \}\}/);
+});
+
+test("release R-6: the release job publishes to npm by OIDC, with no npm token", () => {
+  const cd = read("cd.yml");
+  const release = job(cd, "release");
+  const block = release.match(/^ {4}permissions:\n((?: {6}\S.*\n)+)/m)?.[1] ?? "";
+  const permissions = Object.fromEntries([...block.matchAll(/^ {6}([\w-]+): (\w+)$/gm)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(permissions, { contents: "write", actions: "read", issues: "read", "id-token": "write" });
+  assert.equal(cd.match(/id-token:/g)?.length, 1, "id-token is granted to the release job only");
+  assert.doesNotMatch(read("ci.yml"), /id-token:/, "CI gets no id-token");
+  assert.doesNotMatch(cd, /NODE_AUTH_TOKEN|NPM_TOKEN|_authToken/, "no npm token is passed");
+  assert.deepEqual([...new Set([...cd.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))], ["GITHUB_TOKEN"]);
+  // Trusted Publishing needs npm 11.5.1 or later; the npm Node 22 ships is 10.x.
+  assert.ok(Number(release.match(/node-version: "(\d+)"/)?.[1]) >= 24, "Node 24 or later, for the npm it ships");
 });
