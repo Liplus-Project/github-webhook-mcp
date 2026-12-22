@@ -14,8 +14,8 @@
 //   node scripts/release-verified.mjs           create, attach, publish
 //   node scripts/release-verified.mjs cleanup   delete the draft a killed run left
 // Inputs come from the environment: TAG, ACCEPTANCE_RECORD, SUMMARY,
-// GITHUB_REPOSITORY, RUNNER_TEMP. `gh` reads GH_TOKEN and `npm` reads the
-// registry token from the .npmrc setup-node wrote.
+// GITHUB_REPOSITORY, RUNNER_TEMP. `gh` reads GH_TOKEN; `npm publish`
+// authenticates by Trusted Publishing (OIDC) through the job's `id-token: write`.
 // Format of the record and the artifact names: docs/requirements/release.md.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

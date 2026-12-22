@@ -31,12 +31,13 @@ Distribute, in a release, the very MCPB and npm package that were checked on a r
   - npm publish fails: the draft is deleted and nothing is public. The workflow can be run again as is.
   - npm accepted the tarball and publishing the release failed: the draft is deleted and npm keeps the version. Running the workflow again with the same inputs confirms in step 5 that npm holds the version with the same bytes (its `dist.integrity` equals the SHA-512 of the verified tarball), does not publish to npm again, and publishes the release.
   - npm holds the version with other bytes: the workflow stops before making a draft. That version cannot be released; the version is raised by a pull request (R-2) and the acceptance check runs again on the new candidate.
+- **R-6 npm publishing authentication** — npm publishing uses Trusted Publishing (OIDC). The trusted publisher on npm is registered with the organization `Liplus-Project`, the repository `github-webhook-mcp` and the workflow filename `cd.yml`, with `npm publish` allowed; the release workflow keeps that filename. Only the `release` job of `cd.yml` has `id-token: write`. No long-lived npm token (`NODE_AUTH_TOKEN` / `NPM_TOKEN`) is passed to publishing. The job runs Node.js 24, whose bundled npm meets the version Trusted Publishing needs (npm 11.5.1 or later).
 
 ## Scope
 
 - This repository's GitHub Actions (`.github/workflows/ci.yml` and `cd.yml`) and the scripts the workflows run (`scripts/package-versions.mjs`, `scripts/release-verified.mjs`).
 - Whether and when to release is the human's judgment and is not covered here (what is covered is what is distributed and what is confirmed before publishing).
-- npm publishing uses the repository secret `NPM_TOKEN`. Releases are created by `GITHUB_TOKEN`, so no `release` event is needed.
+- Registering the trusted publisher is done by a human on npm and is not covered here. Releases are created by `GITHUB_TOKEN`, so no `release` event is needed.
 - The Worker (Cloudflare) is deployed apart from releases and is not covered here.
 
 ## Pass conditions
@@ -46,16 +47,18 @@ Distribute, in a release, the very MCPB and npm package that were checked on a r
 - **R-3** — The `acceptance` issue body has one `candidate:` line, and the passing result comment of the candidate has the `commit:`, `mcpb:`, `npm:` and `verdict: passed` lines.
 - **R-4** — When the current candidate's result comment matches the CI artifact and the version, the release is published with that commit's CI MCPB attached, the tarball is on npm, and the tag points at the commit. In each failure listed, no release is published, nothing reaches npm, and no draft is left. The workflow has no build step and takes neither the commit nor a SHA-256 as input.
 - **R-5** — An npm publish failure leaves no draft. After npm accepted the tarball and the release step failed, a second run publishes only the release. When npm holds other bytes, no draft is made.
+- **R-6** — `cd.yml` passes no npm token, and only its `release` job has `id-token: write`. The version published on npm names GitHub Actions as its trusted publisher.
 
 ## Verification
 
-CI runs `scripts/test/` with `node --test` (`.github/workflows/ci.yml`). The R-1 and R-4 workflow tests read how `ci.yml` and `cd.yml` are written; they do not run the workflows. The R-4 and R-5 behavior is checked by running `scripts/release-verified.mjs` against a fake `gh` and a fake `npm`.
+CI runs `scripts/test/` with `node --test` (`.github/workflows/ci.yml`). The R-1, R-4 and R-6 workflow tests read how `ci.yml` and `cd.yml` are written; they do not run the workflows. The R-4 and R-5 behavior is checked by running `scripts/release-verified.mjs` against a fake `gh` and a fake `npm`.
 
 - **R-1** — `release-workflows.test.mjs` "release R-1: CI packs the MCPB and the npm tarball and keeps them as the commit's artifact", "release R-1: the CI gate waits on the package job". That `mcpb pack` and `npm pack` produce the two file names is the `package` job itself (`upload-artifact` with `if-no-files-found: error`).
 - **R-2** — `release-verified.test.mjs` "release R-2: the four version fields must agree", the R-4 case "a commit whose package files carry another version"; that CI writes no version, `release-workflows.test.mjs` "release R-1: CI packs …" and "release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script".
 - **R-3** — `release-verified.test.mjs` "release R-3: the record needs each of commit, mcpb, npm and verdict exactly once", and the R-4 cases for the candidate line and the verdict. That each release's `acceptance` issue is written in this form is untested (it is an issue record, not read by a test).
 - **R-4** — `release-workflows.test.mjs` "release R-4: the release workflow is started by hand, builds nothing, and runs the verified release script" (no commit or hash input); `release-verified.test.mjs` "release R-4: matching packages go draft, attach, npm publish, then publish the release, in that order", "release R-4: a prerelease tag fails with the reason and publishes nothing", every "release R-4: … fails with the reason and publishes nothing", "release R-4: an attach failure deletes the draft and publishes nothing", "release R-4: the inputs take a tag and a comment, never a commit or a hash", "release R-4: cleanup deletes a draft left by a killed run and never a published release". That a release is created on the real GitHub and npm is untested (it runs only by releasing; confirmed at the first release).
 - **R-5** — `release-verified.test.mjs` "release R-5: npm already holding the verified bytes is not published again; the release still is", "release R-5: npm holding other bytes for the version stops the run before a draft is made", "release R-5: an npm publish failure deletes the draft and publishes nothing", "release R-5: a release publish failure after npm deletes the draft, and a rerun publishes only the release".
+- **R-6** — `release-workflows.test.mjs` "release R-6: the release job publishes to npm by OIDC, with no npm token". That npm accepts the publish by OIDC is untested (it runs only by releasing, and the npm registration cannot be read by a test); confirmed at the next release by `_npmUser.trustedPublisher` of the version on the npm registry.
 
 ## Implementation
 

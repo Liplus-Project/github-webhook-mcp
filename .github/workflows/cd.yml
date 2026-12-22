@@ -11,6 +11,10 @@ name: Release
 # from the verified file, and publishes the release. Any missing or mismatching
 # piece fails the run with the reason and publishes nothing; there is no fallback
 # to a fresh build.
+#
+# The npm step uses Trusted Publishing (OIDC, release.md R-6): npm exchanges this
+# job's id-token for a publish token, so no npm token is passed. Keep this file
+# named cd.yml: the trusted publisher on npm is registered to this filename.
 on:
   workflow_dispatch:
     inputs:
@@ -38,6 +42,7 @@ jobs:
       contents: write
       actions: read
       issues: read
+      id-token: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -55,7 +60,6 @@ jobs:
           TAG: ${{ inputs.tag }}
           ACCEPTANCE_RECORD: ${{ inputs.acceptance_record }}
           SUMMARY: ${{ inputs.summary }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/release-verified.mjs
 
       # The script deletes its own draft on failure; this catches a run that was
