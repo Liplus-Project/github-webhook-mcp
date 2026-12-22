@@ -380,21 +380,22 @@ async function handleEvents(
     `data: ${JSON.stringify({ status: "connected", stores: accountIds.length })}\n\n`,
   ));
 
-  const upstreamAborts: AbortController[] = [];
+  // The client is gone: close every account's upstream, not only the one whose
+  // frame failed to send. Cancelling also ends the pump waiting on that reader.
+  const upstreamReaders: ReadableStreamDefaultReader<Uint8Array>[] = [];
+  const closeUpstreams = () => {
+    for (const reader of upstreamReaders) {
+      reader.cancel().catch(() => {});
+    }
+  };
 
   for (const stub of storeStubs) {
-    const abortCtrl = new AbortController();
-    upstreamAborts.push(abortCtrl);
-
-    const upstreamRes = await stub.fetch(
-      new Request("https://do/events", {
-        signal: abortCtrl.signal,
-      }),
-    );
+    const upstreamRes = await stub.fetch(new Request("https://do/events"));
 
     if (!upstreamRes.body) continue;
 
     const reader = upstreamRes.body.getReader();
+    upstreamReaders.push(reader);
     const pump = async () => {
       let skipFirst = true;
       let buffer = "";
@@ -412,20 +413,23 @@ async function handleEvents(
               skipFirst = false;
               continue;
             }
-            await writer.write(sseEncoder.encode(frame + "\n\n"));
+            try {
+              await writer.write(sseEncoder.encode(frame + "\n\n"));
+            } catch {
+              closeUpstreams();
+              return;
+            }
           }
         }
       } catch {
-        // Stream ended or aborted.
+        // This upstream failed on its own; the other accounts keep delivering.
       }
     };
     ctx.waitUntil(pump());
   }
 
   request.signal.addEventListener("abort", () => {
-    for (const ctrl of upstreamAborts) {
-      ctrl.abort();
-    }
+    closeUpstreams();
     writer.close().catch(() => {});
   });
 
