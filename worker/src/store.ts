@@ -1,5 +1,5 @@
 /**
- * WebhookStore Durable Object — single-instance event storage.
+ * WebhookStore Durable Object — event storage, one instance per tenant (`store-{accountId}`).
  * Webhook data is ingested here and queried by the MCP tools (mcp.ts), served per request.
  * Uses Hibernatable WebSocket API for real-time event delivery.
  */
