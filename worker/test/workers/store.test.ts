@@ -758,3 +758,132 @@ describe("event store R-6: reading the retention values", () => {
     expect(await present(stub)).toEqual(["p-2d", "u-91d", "u-89d"]);
   });
 });
+
+describe("event store R-7: reads bounded by the events concerned", () => {
+  const markBatch = (stub: DurableObjectStub, ids: string[]) =>
+    stub.fetch(new Request(`${BASE}/mark-processed`, { method: "POST", body: JSON.stringify({ event_ids: ids }) }));
+
+  it("pending reads and retention deletes use the index and do not scan kept processed events", async () => {
+    const stub = accountStore(930701);
+    await ingest(stub, makeEvent({ id: "pending", received_at: isoFromNow(-1 * DAY_MS) }));
+    const at = isoFromNow(-1 * DAY_MS);
+    await runInDurableObject(stub, (_instance, state) => {
+      for (let i = 0; i < 200; i++) {
+        state.storage.sql.exec(
+          `INSERT INTO events (id, type, received_at, processed, payload) VALUES (?, 'push', ?, 1, '{}')`, `kept-${i}`, at,
+        );
+      }
+    });
+
+    // Record the statements the store itself issues, so the plans checked are
+    // those of the shipped queries rather than of copies in this test.
+    const observed = await runInDurableObject(stub, async (instance: any, state) => {
+      const sql = state.storage.sql;
+      const issued: { query: string; bindings: any[]; cursor: SqlStorageCursor<any> }[] = [];
+      const original = instance.ctx;
+      instance.ctx = {
+        getWebSockets: () => state.getWebSockets(),
+        storage: {
+          getAlarm: () => state.storage.getAlarm(),
+          setAlarm: (time: number) => state.storage.setAlarm(time),
+          sql: {
+            exec: (query: string, ...bindings: any[]) => {
+              const cursor = sql.exec(query, ...bindings);
+              issued.push({ query, bindings, cursor });
+              return cursor;
+            },
+          },
+        },
+      };
+      try {
+        for (const path of [
+          "/pending-status",
+          "/pending-status?include_intermediate=true",
+          "/pending-events",
+          "/pending-events?include_intermediate=true",
+          "/webhook-events",
+        ]) {
+          await (await instance.fetch(new Request(`${BASE}${path}`))).text();
+        }
+        await instance.fetch(
+          new Request(`${BASE}/mark-processed`, { method: "POST", body: JSON.stringify({ event_ids: [] }) }),
+        );
+        await instance.fetch(new Request(`${BASE}/sweep`, { method: "POST" }));
+      } finally {
+        instance.ctx = original;
+      }
+      return issued.map(({ query, bindings, cursor }) => ({
+        query,
+        rowsRead: cursor.rowsRead,
+        plan: sql.exec(`EXPLAIN QUERY PLAN ${query}`, ...bindings).toArray().map((row) => String(row.detail)),
+      }));
+    });
+
+    // 2 per pending-status, 1 per list, 1 purge on mark, 2 deletes in the sweep
+    expect(observed).toHaveLength(10);
+    for (const { query, rowsRead, plan } of observed) {
+      expect(plan.join("; "), query).toMatch(/SEARCH events USING (COVERING )?INDEX idx_events_processed_received_at/);
+      expect(plan.join("; "), query).not.toContain("SCAN");
+      expect(rowsRead, query).toBeLessThan(10);
+    }
+  });
+
+  it("adds the index to a table created before it existed, keeping its events", async () => {
+    const stub = accountStore(930702);
+    const indexes = () =>
+      runInDurableObject(stub, (_instance, state) =>
+        state.storage.sql.exec(`SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL`)
+          .toArray().map((row) => row.name));
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`
+        CREATE TABLE events (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL,
+          received_at TEXT NOT NULL,
+          processed INTEGER NOT NULL DEFAULT 0,
+          trigger_status TEXT,
+          last_triggered_at TEXT,
+          payload TEXT NOT NULL
+        )
+      `);
+      for (const [id, processed] of [["old-pending", 0], ["old-processed", 1]] as const) {
+        state.storage.sql.exec(
+          `INSERT INTO events (id, type, received_at, processed, payload) VALUES (?, 'push', ?, ?, '{}')`,
+          id, isoFromNow(-1 * DAY_MS), processed,
+        );
+      }
+    });
+    expect(await indexes()).toEqual([]);
+
+    const pending = (await (await stub.fetch(new Request(`${BASE}/pending-events`))).json()) as EventSummary[];
+    expect(pending.map((e) => e.id)).toEqual(["old-pending"]);
+    expect((await stub.fetch(new Request(`${BASE}/event?id=old-processed`))).status).toBe(200);
+    expect(await indexes()).toEqual(["idx_events_processed_received_at"]);
+  });
+
+  it("counts deleted events, not index rows, in purged and in the sweep", async () => {
+    const stub = accountStore(930703);
+    const seed = async () => {
+      for (const n of [1, 2, 3]) {
+        await ingest(stub, makeEvent({ id: `p-${n}`, received_at: isoFromNow(-30 * DAY_MS), processed: true }));
+      }
+      for (const n of [1, 2]) {
+        await ingest(stub, makeEvent({ id: `u-${n}`, received_at: isoFromNow(-120 * DAY_MS) }));
+      }
+    };
+    await seed();
+    expect(((await (await markBatch(stub, [])).json()) as BatchResponse).purged).toBe(3);
+    await seed();
+    expect(await sweep(stub)).toEqual({ success: true, processed: 3, unprocessed: 2 });
+  });
+
+  it("lists events with the same received_at in the order they were stored", async () => {
+    const stub = accountStore(930704);
+    const at = isoFromNow(-1 * DAY_MS);
+    for (const id of ["t-b", "t-a", "t-c"]) await ingest(stub, makeEvent({ id, received_at: at }));
+    for (const path of ["/pending-events", "/webhook-events"]) {
+      const events = (await (await stub.fetch(new Request(`${BASE}${path}`))).json()) as { id: string }[];
+      expect(events.map((e) => e.id)).toEqual(["t-b", "t-a", "t-c"]);
+    }
+  });
+});
