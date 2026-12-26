@@ -74,6 +74,15 @@ export class WebhookStore extends DurableObject<StoreEnv> {
         payload TEXT NOT NULL
       )
     `);
+    // Pending reads and retention deletes all filter on processed and then order
+    // by or range over received_at. Without this index each one scans the whole
+    // table, and scanned rows count against the daily Durable Objects limit (#339).
+    // Also adds the index to tables created before it existed. DESC keeps
+    // events that share a received_at listed in insertion order.
+    this.ctx.storage.sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_events_processed_received_at
+      ON events (processed, received_at DESC)
+    `);
     this.initialized = true;
   }
 
