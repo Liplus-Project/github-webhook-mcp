@@ -8,7 +8,8 @@
 // before the release is published deletes the draft this run made and exits
 // non-zero with the reason. A version npm already holds with the same bytes is
 // not published again (a rerun after the release step failed); one npm holds
-// with other bytes stops the run before anything is made.
+// with other bytes stops the run before anything is made, and so does a commit
+// whose workflow files GitHub would refuse a release for (#337).
 //
 // Run by .github/workflows/cd.yml:
 //   node scripts/release-verified.mjs           create, attach, publish
@@ -136,6 +137,32 @@ export function npmIntegrity(npm, version) {
   fail(`npm view ${PACKAGE_NAME}@${version} failed: ${(parsed?.error?.summary ?? result.stderr ?? out ?? "").toString().trim()}`);
 }
 
+/** The files under `.github/workflows/` at `ref`, as a map of path to blob SHA. */
+function workflowFilesAt(gh, repo, ref) {
+  const { tree, truncated } = JSON.parse(gh(["api", `repos/${repo}/git/trees/${ref}?recursive=1`]));
+  if (truncated) fail(`the file list of ${repo} at ${ref} came back incomplete, so its workflow files cannot be compared`);
+  return new Map(tree.filter((entry) => entry.type === "blob" && entry.path.startsWith(".github/workflows/")).map((entry) => [entry.path, entry.sha]));
+}
+
+/**
+ * GitHub refuses GITHUB_TOKEN a release whose target commit adds or changes a file
+ * under `.github/workflows/` compared with the default branch, answering only 404 or
+ * "403 Resource not accessible by integration" (#337). Fails naming those files.
+ * A file only the default branch has is neither added nor changed, so it passes.
+ */
+export function checkWorkflows(gh, repo, commit) {
+  const branch = JSON.parse(gh(["api", `repos/${repo}`])).default_branch;
+  const candidate = workflowFilesAt(gh, repo, commit);
+  const current = workflowFilesAt(gh, repo, branch);
+  const differing = [...candidate].filter(([path, sha]) => current.get(path) !== sha).map(([path]) => path);
+  if (differing.length) {
+    fail(
+      `the candidate ${commit} holds workflow files that differ from ${branch} or are not on it: ${differing.join(", ")}. GitHub does not let this workflow's token create a release at such a commit. ` +
+        `Take a newer commit of ${branch} as the candidate, run the real-device check again on its packages, and start this workflow with the new acceptance record`,
+    );
+  }
+}
+
 /** Every file under `dir`, recursively. */
 function filesUnder(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -212,7 +239,11 @@ export function release({ gh, npm, repo, workDir, log = console.log, ...raw }) {
   if (held && held !== integrity) fail(`npm already holds ${PACKAGE_NAME}@${version} with other bytes (${held}, the verified tarball is ${integrity}); it cannot be published again`);
   if (held) log(`npm already holds ${PACKAGE_NAME}@${version} with the verified bytes; it is not published again`);
 
-  // 7. Draft, attach the MCPB, publish the npm tarball, then publish the release.
+  // 7. The commit's workflow files are the default branch's. Read last, right before
+  //    the draft, so that a workflow change merged meanwhile is still seen.
+  checkWorkflows(gh, repo, commit);
+
+  // 8. Draft, attach the MCPB, publish the npm tarball, then publish the release.
   //    A failure before the release is published deletes the draft.
   const marker = join(workDir, "release-draft-id");
   const body = input.summary;
