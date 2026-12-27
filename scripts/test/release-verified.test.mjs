@@ -36,6 +36,10 @@ const pkgFiles = (version = VERSION) => ({
   "server.json": JSON.stringify({ version, packages: [{ registryType: "npm", identifier: "github-webhook-mcp", version }] }),
 });
 
+const CI_YML = ".github/workflows/ci.yml";
+const CD_YML = ".github/workflows/cd.yml";
+const WORKFLOWS = { [CI_YML]: "c1", [CD_YML]: "d1" };
+
 /**
  * A fake world. `calls` records every gh / npm call in order as a short label.
  * Options override one piece each.
@@ -64,6 +68,20 @@ function world(opt = {}) {
     if (args[0] === "api" && joined.endsWith(`repos/${REPO}/issues/40`)) return JSON.stringify(issue);
     if (joined.includes("git/matching-refs/tags/")) return JSON.stringify(opt.tagExists ? [{ ref: `refs/tags/${TAG}` }] : []);
     if (joined.includes("releases?per_page=100")) return opt.releaseExists ? `v0.12.6\n${TAG}\n` : "v0.12.6\n";
+    if (joined === `api repos/${REPO}`) return JSON.stringify({ default_branch: "trunk" });
+    if (joined.includes("/git/trees/")) {
+      const ref = joined.match(/git\/trees\/([^?]+)\?recursive=1$/)[1];
+      assert.ok([COMMIT, "trunk"].includes(ref), "the workflow files are read at the recorded commit and the default branch");
+      calls.push(ref === COMMIT ? "candidate-workflows" : "default-workflows");
+      const workflows = (ref === COMMIT ? opt.candidateWorkflows : opt.defaultWorkflows) ?? WORKFLOWS;
+      // A file outside .github/workflows/ always differs: it must not count.
+      const tree = [
+        { path: ".github/workflows", type: "tree", sha: `tree-${ref}` },
+        { path: "README.md", type: "blob", sha: `readme-${ref}` },
+        ...Object.entries(workflows).map(([path, sha]) => ({ path, type: "blob", sha })),
+      ];
+      return JSON.stringify({ tree, truncated: !!opt.treeTruncated });
+    }
     if (joined.includes("/contents/mcp-server/")) {
       const name = joined.match(/contents\/mcp-server\/([^?]+)\?ref=([0-9a-f]+)/);
       assert.equal(name[2], COMMIT, "package files are read at the recorded commit");
@@ -153,7 +171,7 @@ const nothingPublished = (r) => {
 test("release R-4: matching packages go draft, attach, npm publish, then publish the release, in that order", () => {
   const r = run();
   assert.equal(r.error, null);
-  assert.deepEqual(r.calls, ["read-record", "find-run", "download", "npm-view", "create-draft", "attach", "npm-publish", "publish-release"]);
+  assert.deepEqual(r.calls, ["read-record", "find-run", "download", "npm-view", "candidate-workflows", "default-workflows", "create-draft", "attach", "npm-publish", "publish-release"]);
   assert.deepEqual(r.state.assets, ["github-webhook-mcp.mcpb"]);
   assert.equal(r.state.npmTag, "latest");
   assert.equal(r.state.makeLatest, "make_latest=true");
@@ -170,6 +188,19 @@ test("release R-4: a prerelease tag fails with the reason and publishes nothing"
   assert.deepEqual(r.calls, []);
   assert.equal(r.state.npmTag, undefined);
   assert.ok(!r.state.published);
+});
+
+test("release R-4: a workflow file only the default branch has does not stop the release", () => {
+  const r = run({ defaultWorkflows: { ...WORKFLOWS, ".github/workflows/new.yml": "n1" } });
+  assert.equal(r.error, null);
+  assert.ok(r.state.published);
+});
+
+test("release R-4: the workflow file failure names only the differing files and says how to go on", () => {
+  const r = run({ candidateWorkflows: { ...WORKFLOWS, [CD_YML]: "d0", ".github/workflows/old.yml": "o1" } });
+  assert.match(r.error.message, /cd\.yml, \.github\/workflows\/old\.yml\./);
+  assert.ok(!r.error.message.includes("ci.yml"), "an unchanged file is not named");
+  assert.match(r.error.message, /newer commit of trunk as the candidate, run the real-device check again/);
 });
 
 test("release R-5: npm already holding the verified bytes is not published again; the release still is", () => {
@@ -229,6 +260,9 @@ for (const [name, opt, pattern] of [
   ["an MCPB whose SHA-256 differs", { record: { mcpbSha: "0".repeat(64) } }, /MCPB github-webhook-mcp\.mcpb has SHA-256/],
   ["a tarball whose SHA-256 differs", { record: { npmSha: "0".repeat(64) } }, /npm tarball .* has SHA-256/],
   ["a record naming another tarball file", { record: { npmName: "github-webhook-mcp-0.0.1.tgz" } }, /the acceptance record names/],
+  ["a commit whose workflow file differs from the default branch", { candidateWorkflows: { ...WORKFLOWS, [CD_YML]: "d0" } }, /differ from trunk .*cd\.yml/],
+  ["a commit holding a workflow file the default branch lacks", { defaultWorkflows: { [CI_YML]: "c1" } }, /not on it: \.github\/workflows\/cd\.yml/],
+  ["an incomplete file list", { treeTruncated: true }, /came back incomplete/],
 ]) {
   test(`release R-4: ${name} fails with the reason and publishes nothing`, () => {
     const r = run(opt);
