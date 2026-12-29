@@ -15,7 +15,7 @@ When a webhook event reaches the Worker, the local bridge pushes it into the Cla
 - **R-4 One-way** — The channel is read-only; no reply tool is offered.
 - **R-5 Keep-alive and reconnect** — While connected, the bridge sends a ping every 25 seconds. On disconnect, connection failure or token failure, it reconnects after a delay starting at 1 second and doubling up to 60 seconds, and resets the delay to 1 second once connected. When closed with code `1008` / `4401`, it discards the token it holds and obtains one again before reconnecting.
 - **R-6 Authentication failure under observer** — In a process with `WEBHOOK_OBSERVER=1`, when the WebSocket authentication is rejected (HTTP 401, close code `1008` / `4401`) or the saved token has expired, the bridge stops reconnecting and starts neither a refresh nor a browser. It resumes the connection when a tool call next succeeds.
-- **R-7 Missed events** — The channel does not guarantee delivery. Events that arrive while disconnected are not resent after reconnecting. They stay unprocessed on the Worker and can be fetched with the polling tools (F6).
+- **R-7 Missed events** — The channel does not guarantee delivery. Events that arrive while disconnected are not resent after reconnecting. They stay unprocessed on the Worker and can be fetched with the polling tools (Polling R-2).
 
 ## Scope
 
