@@ -20,7 +20,7 @@
   - `head_branch`、`head_sha`、`conclusion`（種類が `workflow_run` のときだけ値を持つ）
 - **R-6 `get_event`** — `event_id` のイベントを、処理済みかどうかにかかわらず本文ごと返す。どの保存先にも無ければ `isError: true` と `Event <id> not found` を返す。
 - **R-7 `get_webhook_events`** — 未処理イベントを本文ごと新しい順に返す。`limit` は 1〜100、既定 20。R-4 の除外はしない。配布版ブリッジのツール定義はこの `limit` を広告しないが、渡せばそのまま転送する。
-- **R-8 `mark_processed`（単数）** — `event_id` のイベントを処理済みにし、`{success: true, event_id, purged}` を返す。存在しない ID でも `success: true` を返す。`purged` はこの呼び出しで消えた処理済みイベントの数（イベントの保存 R-4）。
+- **R-8 `mark_processed`（単数）** — `event_id` のイベントを処理済みにし、`{success: true, event_id, purged}` を返す。存在しない ID でも `success: true` を返す。`purged` はこの呼び出しで消えた処理済みイベントの数（イベントの保存 R-4）。複数のアカウントを読めるときは、アカウント一覧の先頭の保存先で消えた数だけを返す。
 - **R-9 `mark_processed`（まとめて）** — `event_ids`（空でない文字列を 1〜100 個）を渡すと 1 回の呼び出しで処理済みにし、`{success, marked, failed, results, purged}` を返す。
   - `results` は渡した順に ID ごとの `{event_id, success, error?}` を並べる。どれかの保存先で一致すれば成功とし、すべてで見つからなかった ID だけを `error: "not found"` の失敗とする。
   - 一部が失敗しても成功した ID の印は残り、失敗はツールのエラーではなく本文で返す。`success` は全 ID が成功したときだけ `true`。

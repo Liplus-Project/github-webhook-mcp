@@ -14,3 +14,16 @@
 - Polling: [[EN|requirements-polling-flow]] / [[JA|requirements-polling-flow.ja]]
 - OAuth authentication: [[EN|requirements-oauth]] / [[JA|requirements-oauth.ja]]
 - Release: [[EN|requirements-release]] / [[JA|requirements-release.ja]]
+
+**Architecture pages**
+
+- Overall architecture: [[EN|system-architecture]] / [[JA|system-architecture.ja]]
+- Worker: [[EN|system-worker-architecture]] / [[JA|system-worker-architecture.ja]]
+- Local bridge: [[EN|system-bridge-architecture]] / [[JA|system-bridge-architecture.ja]]
+- Distribution: [[EN|system-distribution-architecture]] / [[JA|system-distribution-architecture.ja]]
+
+**Decision records**
+
+- Events (receiving, storage, tools, delivery): [[EN|records-event-decisions]] / [[JA|records-event-decisions.ja]]
+- Access (sign-in and tokens): [[EN|records-access-decisions]] / [[JA|records-access-decisions.ja]]
+- Distribution: [[EN|records-distribution-decisions]] / [[JA|records-distribution-decisions.ja]]

@@ -20,7 +20,7 @@ Let the agent take the webhook events that reached the accounts it can read at t
   - `head_branch`, `head_sha`, `conclusion` (with a value only for type `workflow_run`)
 - **R-6 `get_event`** — Returns the event with `event_id`, body included, whether or not it is processed. When no store has it, returns `isError: true` and `Event <id> not found`.
 - **R-7 `get_webhook_events`** — Returns pending events, bodies included, newest first. `limit` is 1–100, default 20. R-4 hiding does not apply. The distributed bridge's tool definition does not advertise this `limit`, but forwards it when given.
-- **R-8 `mark_processed` (single)** — Marks the event `event_id` processed and returns `{success: true, event_id, purged}`. An unknown ID also gets `success: true`. `purged` is the number of processed events deleted by this call (Event storage R-4).
+- **R-8 `mark_processed` (single)** — Marks the event `event_id` processed and returns `{success: true, event_id, purged}`. An unknown ID also gets `success: true`. `purged` is the number of processed events deleted by this call (Event storage R-4). When several accounts are readable, only the number deleted in the store of the first account in the list is returned.
 - **R-9 `mark_processed` (batch)** — Passing `event_ids` (1–100 non-empty strings) marks them in one call and returns `{success, marked, failed, results, purged}`.
   - `results` lists `{event_id, success, error?}` per ID in the order given. An ID matched in any store succeeds; only an ID found in no store fails, with `error: "not found"`.
   - When some IDs fail, the marks of the IDs that succeeded stay, and the failures are reported in the body rather than as a tool error. `success` is `true` only when every ID succeeded.
