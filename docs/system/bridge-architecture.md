@@ -47,7 +47,7 @@ This is how several processes share one sign-in ([OAuth authentication](https://
 - A port decides the owner. The scope picks one port in 20000–29999, and the process that listens on it exclusively on `127.0.0.1` is the owner. The range avoids the ports Windows assigns dynamically (49152–65535).
 - The record holds the generation, a capability (random value), the owner's process and the expiry. When it is damaged, a live owner restores it by rewriting it every 500 ms.
 - A waiting process asks `POST /status` with the capability and receives the URL, `user_code` and expiry. Completion is confirmed by the scope and generation written in the token file matching.
-- The record is written by overwriting, not by replacing the file.
+- The record is written readable by its owner only, and by overwriting, not by replacing the file.
 
 ## Browser and destinations
 
