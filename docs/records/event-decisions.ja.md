@@ -57,3 +57,6 @@
 要求: [リアルタイム配信](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/event-stream.ja.md)
 
 - **ブリッジは WebSocket を使う。** 保存先が休止しても接続が残る。SSE の接続は保存先のメモリにあるので、休止や退避で切れ、その間のイベントを取りこぼしうる。SSE は、疎通の確認や WebSocket を使えないクライアントのために残している。
+- **1 時間 refresh が無い接続では、閉じずに Worker が GitHub に聞く。** 閉じれば、ブリッジは refresh してつなぎ直す。その代わり、聞くだけのクライアントは変わりがなくても 1 時間ごとに切れ、そのあいだの通知を落とす。同じサインインの接続が一斉に refresh する問題もある（[#348](https://github.com/Liplus-Project/github-webhook-mcp/issues/348)）。
+  - 答えは記録に書かない。並んで進む refresh が書いた token の組を、古い内容で上書きしないためである。GitHub の refresh token は 1 度しか使えないので、更新した組だけは書く。
+- **読み直しは、タイマーではなくメッセージの到着で起こす。** 流す直前に確かめるので、タイマーが止まる心配が要らない。間隔を毎回ずらすのは、一緒に開いた接続が同時に確かめるのを避けるためである（同じ issue）。

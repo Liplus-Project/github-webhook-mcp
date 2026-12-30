@@ -51,7 +51,7 @@
   - GitHub から使える答えが得られなければ（つながらない、10 秒を超える、5xx、頻度の制限、一覧が途中までしか読めない）、token の組・読めるアカウント・寿命のどれも変えない。今の access token が有効なあいだは、今の組を残り時間と一緒に `200` で返す。切れた後は `503` と `{"error": "temporarily_unavailable"}`、`Retry-After` を返し、同じ refresh token でやり直せる。GitHub がすでに更新した組だけは保存する。
 - **R-10 API の認可** — `/mcp` と `/events` は `Authorization: Bearer <access_token>` を求める。
   - ヘッダが無ければ `401` と `WWW-Authenticate: Bearer realm="github-webhook-mcp"`。無効・期限切れ・発行元の記録が無い token は `401` と `{"error": "invalid_token", "error_description": …}`。
-  - 通った要求は、サインインした利用者のアカウントと、R-7 か最後の refresh（R-9）で取ったインストール先のアカウントを読める（MCP ツール R-2）。
+  - 通った要求は、サインインした利用者のアカウントと、R-7 か最後の refresh（R-9）で取ったインストール先のアカウントを読める（MCP ツール R-2）。開いたままの `/events` は、リアルタイム配信 R-7 に従う。
 
 ### ブリッジ
 

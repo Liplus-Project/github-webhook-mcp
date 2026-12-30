@@ -51,7 +51,7 @@ Let the user's own bridge use the Worker's API once the user has gone through Gi
   - When GitHub gives no usable answer (unreachable, more than 10 seconds, 5xx, rate limited, a list read only partway), neither the pair nor the readable accounts nor any lifetime changes. While the current access token is valid, `200` returns the current pair with the time left; after that, `503` with `{"error": "temporarily_unavailable"}` and `Retry-After`, and the same refresh token can be tried again. Only a pair GitHub has already renewed is stored.
 - **R-10 API authorization** — `/mcp` and `/events` require `Authorization: Bearer <access_token>`.
   - Without the header: `401` with `WWW-Authenticate: Bearer realm="github-webhook-mcp"`. An invalid or expired token, or one whose grant record is gone: `401` with `{"error": "invalid_token", "error_description": …}`.
-  - A request that passes can read the signed-in user's account and the installation accounts taken in R-7 or in the last refresh (R-9) (MCP tools R-2).
+  - A request that passes can read the signed-in user's account and the installation accounts taken in R-7 or in the last refresh (R-9) (MCP tools R-2). A `/events` connection that stays open follows Real-time delivery R-7.
 
 ### Bridge
 

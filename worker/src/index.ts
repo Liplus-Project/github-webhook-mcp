@@ -34,10 +34,12 @@ import { WebhookStore } from "./store.js";
 import { TenantRegistry } from "./tenant.js";
 import {
   authenticateApiRequest,
+  confirmStreamAccounts,
+  grantAccounts,
   handleOAuthRequest,
-  type GitHubUserProps,
   type OAuthEnv,
 } from "./oauth.js";
+import type { GrantRecord } from "./oauth-store.js";
 import { isGitHubWebhookIP } from "./github-ip.js";
 import { checkWebhookRateLimit, checkApiRateLimit, checkTenantQuota, rateLimitResponse } from "./rate-limit.js";
 import { verifyGitHubSignature } from "./signature.js";
@@ -273,7 +275,7 @@ export default {
       const props = result.auth.props;
 
       if (isEventsRoute && (request.method === "GET" || request.headers.get("Upgrade") === "websocket")) {
-        return handleEvents(request, env, ctx, props);
+        return handleEvents(request, env, ctx, result.auth.grant);
       }
 
       if (isMcpRoute) {
@@ -293,39 +295,125 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
+/** Average time between two reads of the sign-in on one open stream. */
+const STREAM_CHECK_INTERVAL_MS = 5 * 60_000;
+
+/** 4 to 6 minutes, so that streams opened together do not all check together. */
+const nextStreamCheck = () => Date.now() + STREAM_CHECK_INTERVAL_MS * (0.8 + 0.4 * Math.random());
+
 /**
- * Handle /events — WebSocket or SSE fanout across all accessible tenant stores.
- * Extracted from the inline handler to keep the top-level routing legible.
+ * The way from the account stores to one /events client. Everything a store
+ * sends passes `deliver`, in order, and nothing passes on a reading of the
+ * sign-in that is due for renewal. The messages are the clock (pong every 25 s
+ * from a bridge's ping, SSE heartbeat every 30 s, events): no timer has to
+ * survive for the life of the connection, and a silent one costs no reads.
+ */
+class EventRelay {
+  private upstreams = new Map<number, () => void>();
+  private queue: Promise<void> = Promise.resolve();
+  private accounts;
+  private checkAt = nextStreamCheck();
+  private ended = false;
+
+  constructor(
+    private env: Env,
+    private ctx: ExecutionContext,
+    private grant: GrantRecord,
+    private closeClient: (code: number, reason: string) => void,
+  ) {
+    this.accounts = grantAccounts(grant);
+  }
+
+  get accountIds(): number[] {
+    return this.accounts.accountIds;
+  }
+
+  addUpstream(accountId: number, close: () => void) {
+    if (this.ended) close();
+    else this.upstreams.set(accountId, close);
+  }
+
+  deliver(accountId: number, send: () => void | Promise<void>): Promise<void> {
+    return this.enqueue(async () => {
+      if (Date.now() >= this.checkAt && !(await this.check())) {
+        return this.end(1000, "access ended");
+      }
+      if (!this.ended && this.accountIds.includes(accountId)) await send();
+    });
+  }
+
+  /** One store's connection ended on its own; the other accounts go on. */
+  upstreamEnded(accountId: number): Promise<void> {
+    return this.enqueue(() => {
+      if (this.upstreams.delete(accountId) && this.upstreams.size === 0) {
+        // Nothing can arrive any more: let the client reconnect.
+        this.end(1011, "store connection ended");
+      }
+    });
+  }
+
+  end(code: number, reason: string) {
+    if (this.ended) return;
+    this.ended = true;
+    for (const close of this.upstreams.values()) close();
+    this.upstreams.clear();
+    this.closeClient(code, reason);
+  }
+
+  private enqueue(step: () => void | Promise<void>): Promise<void> {
+    this.queue = this.queue
+      .then(() => (this.ended ? undefined : step()))
+      // A failed send: the client is gone.
+      .catch(() => this.end(1000, "client disconnected"));
+    return this.queue;
+  }
+
+  private async check(): Promise<boolean> {
+    const pending = confirmStreamAccounts(this.env, this.grant.grant_id, this.accounts);
+    // A renewed GitHub token must be stored even when the client leaves now.
+    this.ctx.waitUntil(pending);
+    const accounts = await pending;
+    this.checkAt = nextStreamCheck();
+    if (!accounts) return false;
+    this.accounts = accounts;
+    for (const [accountId, close] of this.upstreams) {
+      if (accounts.accountIds.includes(accountId)) continue;
+      this.upstreams.delete(accountId);
+      close();
+    }
+    return this.upstreams.size > 0;
+  }
+}
+
+/**
+ * Handle /events — WebSocket or SSE, relayed from the store of every account
+ * the sign-in can read. An account added later is read from the next connection.
  */
 async function handleEvents(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  props: GitHubUserProps,
+  grant: GrantRecord,
 ): Promise<Response> {
-  const accountIds = props.accessibleAccountIds?.length
-    ? props.accessibleAccountIds
-    : [props.githubUserId];
-  const storeStubs = accountIds.map((id) => {
-    const doId = env.WEBHOOK_STORE.idFromName(`store-${id}`);
-    return env.WEBHOOK_STORE.get(doId);
-  });
+  const { accountIds } = grantAccounts(grant);
+  const stores = accountIds.map((id) => ({
+    id,
+    stub: env.WEBHOOK_STORE.get(env.WEBHOOK_STORE.idFromName(`store-${id}`)),
+  }));
+  // With several stores, one confirmation carrying their number replaces theirs.
+  const merged = stores.length > 1;
+  const confirmation = JSON.stringify({ status: "connected", stores: stores.length });
 
-  // Single store — direct pass-through (no fanout overhead).
-  if (storeStubs.length === 1) {
-    return storeStubs[0].fetch(request);
-  }
-
-  // ── Multi-store fanout: WebSocket ──
   if (request.headers.get("Upgrade") === "websocket") {
-    const clientPair = new WebSocketPair();
-    const clientWs = clientPair[0];
-    const serverWs = clientPair[1];
+    const { 0: clientWs, 1: serverWs } = new WebSocketPair();
     serverWs.accept();
+    const relay = new EventRelay(env, ctx, grant, (code, reason) => {
+      try { serverWs.close(code, reason); } catch { /* already closed */ }
+    });
+    if (merged) serverWs.send(confirmation);
 
     const upstreamSockets: WebSocket[] = [];
-
-    for (const stub of storeStubs) {
+    for (const { id, stub } of stores) {
       const upstreamRes = await stub.fetch(
         new Request("https://do/events", {
           headers: { "Upgrade": "websocket" },
@@ -336,24 +424,25 @@ async function handleEvents(
 
       upstreamWs.accept();
       upstreamSockets.push(upstreamWs);
+      const close = () => {
+        try { upstreamWs.close(1000, "client disconnected"); } catch { /* already closed */ }
+      };
+      relay.addUpstream(id, close);
 
-      let firstMessage = true;
+      let skipFirst = merged;
       upstreamWs.addEventListener("message", (event: MessageEvent) => {
-        if (firstMessage) {
-          firstMessage = false;
+        if (skipFirst) {
+          skipFirst = false;
           return;
         }
-        try {
-          serverWs.send(typeof event.data === "string" ? event.data : "");
-        } catch {
-          // Client disconnected.
-        }
+        relay.deliver(id, () => serverWs.send(typeof event.data === "string" ? event.data : ""));
       });
-
-      upstreamWs.addEventListener("close", () => {
-        const idx = upstreamSockets.indexOf(upstreamWs);
-        if (idx >= 0) upstreamSockets.splice(idx, 1);
-      });
+      const ended = () => {
+        close();
+        relay.upstreamEnded(id);
+      };
+      upstreamWs.addEventListener("close", ended);
+      upstreamWs.addEventListener("error", ended);
     }
 
     serverWs.addEventListener("message", (event: MessageEvent) => {
@@ -363,52 +452,39 @@ async function handleEvents(
         } catch { /* upstream gone */ }
       }
     });
-
-    serverWs.addEventListener("close", () => {
-      for (const ws of upstreamSockets) {
-        try { ws.close(1000, "client disconnected"); } catch { /* ok */ }
-      }
-    });
-
-    serverWs.send(JSON.stringify({ status: "connected", stores: accountIds.length }));
+    const clientGone = () => relay.end(1000, "client disconnected");
+    serverWs.addEventListener("close", clientGone);
+    serverWs.addEventListener("error", clientGone);
 
     return new Response(null, { status: 101, webSocket: clientWs });
   }
 
-  // ── Multi-store fanout: SSE ──
+  // ── SSE ──
   const sseEncoder = new TextEncoder();
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
+  const relay = new EventRelay(env, ctx, grant, () => {
+    writer.close().catch(() => {});
+  });
+  if (merged) writer.write(sseEncoder.encode(`data: ${confirmation}\n\n`)).catch(() => {});
 
-  writer.write(sseEncoder.encode(
-    `data: ${JSON.stringify({ status: "connected", stores: accountIds.length })}\n\n`,
-  ));
-
-  // The client is gone: close every account's upstream, not only the one whose
-  // frame failed to send. Cancelling also ends the pump waiting on that reader.
-  const upstreamReaders: ReadableStreamDefaultReader<Uint8Array>[] = [];
-  const closeUpstreams = () => {
-    for (const reader of upstreamReaders) {
-      reader.cancel().catch(() => {});
-    }
-  };
-
-  for (const stub of storeStubs) {
+  for (const { id, stub } of stores) {
     const upstreamRes = await stub.fetch(new Request("https://do/events"));
 
     if (!upstreamRes.body) continue;
 
     const reader = upstreamRes.body.getReader();
-    upstreamReaders.push(reader);
+    // Cancelling also ends the pump waiting on this reader.
+    relay.addUpstream(id, () => { reader.cancel().catch(() => {}); });
     const pump = async () => {
-      let skipFirst = true;
+      let skipFirst = merged;
       let buffer = "";
+      const decoder = new TextDecoder();
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          const text = new TextDecoder().decode(value);
-          buffer += text;
+          buffer += decoder.decode(value, { stream: true });
           const frames = buffer.split("\n\n");
           buffer = frames.pop() || "";
           for (const frame of frames) {
@@ -417,25 +493,18 @@ async function handleEvents(
               skipFirst = false;
               continue;
             }
-            try {
-              await writer.write(sseEncoder.encode(frame + "\n\n"));
-            } catch {
-              closeUpstreams();
-              return;
-            }
+            await relay.deliver(id, () => writer.write(sseEncoder.encode(frame + "\n\n")));
           }
         }
       } catch {
         // This upstream failed on its own; the other accounts keep delivering.
       }
+      await relay.upstreamEnded(id);
     };
     ctx.waitUntil(pump());
   }
 
-  request.signal.addEventListener("abort", () => {
-    closeUpstreams();
-    writer.close().catch(() => {});
-  });
+  request.signal.addEventListener("abort", () => relay.end(1000, "client disconnected"));
 
   return new Response(readable, {
     headers: {
@@ -445,4 +514,3 @@ async function handleEvents(
     },
   });
 }
-

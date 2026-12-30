@@ -102,8 +102,8 @@ export interface GitHubUserProps {
   githubRefreshToken: string | null;
   /**
    * All account IDs (user + orgs) whose App installations the user can access.
-   * Read from GET /user/installations at sign-in and again on every refresh,
-   * which is what the stored GitHub tokens above are kept for.
+   * Read from GET /user/installations at sign-in and again on every refresh.
+   * The stored GitHub tokens above are kept for that and for open event streams.
    */
   accessibleAccountIds: number[];
 }
@@ -1060,7 +1060,7 @@ async function unconfirmedRefresh(env: OAuthEnv, grant: GrantRecord): Promise<Re
   );
 }
 
-// ── GitHub access recheck on refresh ──────────────────────────────
+// ── GitHub access recheck ─────────────────────────────────────────
 
 type GitHubTokenPair = Pick<GitHubUserProps, "githubAccessToken" | "githubRefreshToken">;
 
@@ -1203,6 +1203,66 @@ function nextPage(link: string | null): string | null {
   // The token goes with the request, so the page must be on GitHub's API.
   if (new URL(next).origin !== GITHUB_API_ORIGIN) throw new Error("unexpected pagination origin");
   return next;
+}
+
+// ── Accounts of an open event stream ──────────────────────────────
+
+/** How old an account list may be before an open stream asks GitHub itself. */
+const STREAM_LIST_MAX_AGE_MS = ACCESS_TOKEN_TTL * 1000;
+/** How old it may be at most, while neither KV nor GitHub gives an answer. */
+const STREAM_LIST_HARD_LIMIT_MS = 2 * STREAM_LIST_MAX_AGE_MS;
+
+/** An account list and when GitHub (or the refresh that stored it) gave it. */
+export interface ConfirmedAccounts {
+  accountIds: number[];
+  /** Epoch milliseconds. */
+  at: number;
+}
+
+/** The accounts a grant can read, as of its sign-in or last refresh. */
+export function grantAccounts(grant: GrantRecord): ConfirmedAccounts {
+  const { accessibleAccountIds, githubUserId } = grant.props;
+  return {
+    accountIds: accessibleAccountIds?.length ? accessibleAccountIds : [githubUserId],
+    at: Date.parse(grant.updated_at),
+  };
+}
+
+/**
+ * The accounts an open event stream can read now, or null when it must end.
+ *
+ * A refresh by any client of the grant is taken over from the record. Without
+ * one for an hour, GitHub is asked here, so a client that only listens is not
+ * disconnected to make it refresh. The grant's tokens, account list and
+ * lifetime stay the refresh's to write: only a renewed GitHub pair is stored.
+ */
+export async function confirmStreamAccounts(
+  env: OAuthEnv,
+  grantId: string,
+  known: ConfirmedAccounts,
+): Promise<ConfirmedAccounts | null> {
+  let latest = known;
+  try {
+    const grant = await getGrant(env.OAUTH_KV, grantId);
+    if (!grant) return null;
+    const stored = grantAccounts(grant);
+    if (Date.now() >= stored.at + REFRESH_TOKEN_TTL * 1000) return null;
+    if (stored.at > known.at) latest = stored;
+    if (Date.now() - latest.at < STREAM_LIST_MAX_AGE_MS) return latest;
+
+    const check = await recheckGitHubAccess(env, grant);
+    // The next refresh decides about the grant itself.
+    if (check.status === "rejected") return null;
+    if (check.renewed) {
+      const current = await getGrant(env.OAUTH_KV, grantId);
+      if (!current) return null;
+      await putGrant(env.OAUTH_KV, { ...current, props: { ...current.props, ...check.renewed } });
+    }
+    if (check.status === "ok") return { accountIds: check.accountIds, at: Date.now() };
+  } catch (err) {
+    console.log(`[oauth] event stream accounts not confirmed: ${err}`);
+  }
+  return Date.now() - latest.at < STREAM_LIST_HARD_LIMIT_MS ? latest : null;
 }
 
 // ── GitHub profile + installations fetch ──────────────────────────

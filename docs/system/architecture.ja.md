@@ -35,7 +35,7 @@ MCP ホスト ── stdio ── ローカルブリッジ（mcp-server/）
 
 | 部品 | 持ち場 | 主なコード |
 |---|---|---|
-| Worker の入口 | 経路の振り分け、Webhook の検査の順序、`/mcp` と `/events` の認可、複数アカウントの配信のまとめ | `worker/src/index.ts` |
+| Worker の入口 | 経路の振り分け、Webhook の検査の順序、`/mcp` と `/events` の認可、保存先からの配信の中継 | `worker/src/index.ts` |
 | 受信の検査 | GitHub の送信元範囲、頻度の制限とクォータの照会、署名の照合 | `worker/src/github-ip.ts`、`worker/src/rate-limit.ts`、`worker/src/signature.ts` |
 | `TenantRegistry`（Durable Object） | インストールとアカウントの対応、アカウントごとの 1 時間の受信数 | `worker/src/tenant.ts` |
 | `WebhookStore`（Durable Object） | イベントの保存、集計・一覧・取り出し、処理済みの印、削除、WebSocket / SSE の配信 | `worker/src/store.ts` |

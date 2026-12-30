@@ -1,6 +1,6 @@
 /**
  * Real-time delivery requirements (docs/requirements/event-stream.md R-1 to
- * R-6), driven through the Worker's own `/events` route.
+ * R-7), driven through the Worker's own `/events` route.
  *
  * Requests go to the default export of `src/index.ts` itself, so bearer
  * authentication, the shared `/mcp` + `/events` rate limit, the single-store
@@ -9,7 +9,7 @@
  * Workers pool. Only the OAuth KV is an in-memory stand-in: a token is seeded
  * into it in the same `token:` / `grant:` record shape `oauth-store.ts` writes.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { env, runInDurableObject } from "cloudflare:test";
 import worker from "../../src/index.js";
 import { summarizeEvent } from "../../../shared/src/summarize.js";
@@ -19,7 +19,12 @@ import type { WebhookEvent, EventSummary } from "../../../shared/src/types.js";
 
 class MemoryKV {
   private map = new Map<string, string>();
+  reads = 0;
+  /** Every read fails, as during a KV outage. */
+  failing = false;
   async get(key: string, type?: string): Promise<unknown> {
+    this.reads++;
+    if (this.failing) throw new Error("KV GET failed: 500");
     const raw = this.map.get(key);
     if (raw === undefined) return null;
     return type === "json" ? JSON.parse(raw) : raw;
@@ -219,18 +224,28 @@ async function openSse(token: string) {
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  const inbox: Inbox = new Inbox(async () => {
+  let finished = false;
+  const pull = async () => {
     const { done, value } = await reader.read();
-    if (done) return;
+    if (done) {
+      finished = true;
+      return;
+    }
     buffer += decoder.decode(value, { stream: true });
     const frames = buffer.split("\n\n");
     buffer = frames.pop() ?? "";
     for (const frame of frames) {
       if (frame.startsWith("data: ")) inbox.push(JSON.parse(frame.slice("data: ".length)));
     }
-  });
+  };
+  const inbox: Inbox = new Inbox(pull);
   const close = () => reader.cancel().catch(() => {});
-  return { inbox, close };
+  /** Read on until the Worker ends the body. */
+  const ended = async () => {
+    while (!finished) await pull();
+    return true as const;
+  };
+  return { inbox, close, ended };
 }
 
 /**
@@ -242,6 +257,32 @@ async function settle(inbox: Inbox, accountId: number, eventId: string) {
   const sentinel = `${eventId}-sentinel`;
   await ingest(accountId, makeEvent(sentinel));
   await inbox.delivered(sentinel);
+}
+
+// When a stream with a read outstanding is cancelled or errors, workerd fires
+// `unhandledrejection` for that read even though the Worker awaits it in a
+// try/catch, then takes it back with `rejectionhandled`. Vitest fails the run
+// on the first event alone. Here a rejection counts only if it is never taken
+// back; afterAll fails on those.
+function countOnlyFinalRejections() {
+  const nodeProcess = (globalThis as any).process;
+  const unhandled = new Map<Promise<unknown>, unknown>();
+  const onRejection = (event: any) => { unhandled.set(event.promise, event.reason); };
+  const onHandled = (event: any) => { unhandled.delete(event.promise); };
+  let reporters: unknown[] = [];
+  beforeAll(() => {
+    reporters = nodeProcess.listeners("unhandledRejection");
+    for (const reporter of reporters) nodeProcess.off("unhandledRejection", reporter);
+    addEventListener("unhandledrejection", onRejection);
+    addEventListener("rejectionhandled", onHandled);
+  });
+  afterAll(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    removeEventListener("unhandledrejection", onRejection);
+    removeEventListener("rejectionhandled", onHandled);
+    for (const reporter of reporters) nodeProcess.on("unhandledRejection", reporter);
+    expect([...unhandled.values()].map(String)).toEqual([]);
+  });
 }
 
 // ── R-1 ──────────────────────────────────────────────────────────────
@@ -492,29 +533,7 @@ describe("event stream R-5: disconnecting", () => {
 });
 
 describe("event stream R-5: the upstreams of a multi-account SSE client", () => {
-  // When a stream with a read outstanding is cancelled or errors, workerd fires
-  // `unhandledrejection` for that read even though the Worker awaits it in a
-  // try/catch, then takes it back with `rejectionhandled`. Vitest fails the run
-  // on the first event alone. Here a rejection counts only if it is never taken
-  // back; afterAll fails on those.
-  const nodeProcess = (globalThis as any).process;
-  const unhandled = new Map<Promise<unknown>, unknown>();
-  const onRejection = (event: any) => { unhandled.set(event.promise, event.reason); };
-  const onHandled = (event: any) => { unhandled.delete(event.promise); };
-  let reporters: unknown[] = [];
-  beforeAll(() => {
-    reporters = nodeProcess.listeners("unhandledRejection");
-    for (const reporter of reporters) nodeProcess.off("unhandledRejection", reporter);
-    addEventListener("unhandledrejection", onRejection);
-    addEventListener("rejectionhandled", onHandled);
-  });
-  afterAll(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    removeEventListener("unhandledrejection", onRejection);
-    removeEventListener("rejectionhandled", onHandled);
-    for (const reporter of reporters) nodeProcess.on("unhandledRejection", reporter);
-    expect([...unhandled.values()].map(String)).toEqual([]);
-  });
+  countOnlyFinalRejections();
 
   // An SSE upstream is watched from the store's side: the writer it broadcasts
   // to settles `closed` once the other end is gone. The size of `sseWriters` is
@@ -604,4 +623,229 @@ describe("event stream R-6: no redelivery", () => {
     const pending = await listPendingEvents(token);
     expect(pending.find((e) => e.id === missed.id)).toMatchObject({ id: missed.id, processed: false });
   });
+});
+
+// ── R-7 ──────────────────────────────────────────────────────────────
+
+describe("event stream R-7: following the sign-in", () => {
+  countOnlyFinalRejections();
+
+  // Only `Date` is moved: the Worker reads the sign-in when a message comes from
+  // a store, so every step here is driven by a message, never by a timer.
+  const MINUTE = 60_000;
+  const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  /** What GitHub answers to GET /user/installations, and to a token renewal. */
+  let github: { calls: number; answer: (authorization: string | null) => Response; renewals: number };
+  const lists = (ids: number[]) => () => Response.json({ installations: ids.map((id) => ({ account: { id } })) });
+  const realFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    github = { calls: 0, renewals: 0, answer: () => new Response("unexpected", { status: 500 }) };
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if (req.url === "https://github.com/login/oauth/access_token") {
+        github.renewals++;
+        return Response.json({ access_token: "ghu_renewed", refresh_token: "ghr_renewed" });
+      }
+      if (!req.url.startsWith("https://api.github.com/user/installations")) {
+        throw new Error(`Unexpected upstream fetch: ${req.url}`);
+      }
+      github.calls++;
+      return github.answer(req.headers.get("Authorization"));
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.useRealTimers();
+  });
+
+  const grantKey = (token: string) => `grant:${token.replace("test-token-", "grant-")}`;
+  /** Rewrite the sign-in as a token refresh does. */
+  async function refreshed(token: string, accountIds: number[]) {
+    const grant = JSON.parse((await kv.get(grantKey(token))) as string);
+    grant.props.accessibleAccountIds = accountIds;
+    grant.updated_at = new Date().toISOString();
+    await kv.put(grantKey(token), JSON.stringify(grant));
+  }
+
+  type Client = { inbox: Inbox; close: () => unknown; ended: () => Promise<number | true> };
+  async function open(form: "WebSocket" | "SSE", token: string): Promise<Client> {
+    let client: Client;
+    if (form === "WebSocket") {
+      const { socket, inbox } = await openWebSocket(token);
+      const closed = new Promise<number>((resolve) => socket.addEventListener("close", (e) => resolve(e.code)));
+      client = { inbox, close: () => socket.close(), ended: () => within(closed) };
+    } else {
+      const sse = await openSse(token);
+      client = { inbox: sse.inbox, close: sse.close, ended: () => within(sse.ended()) };
+    }
+    await client.inbox.waitFor((m) => m.status === "connected");
+    return client;
+  }
+  function within<T>(promise: Promise<T>): Promise<T> {
+    return Promise.race([promise, new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("the stream is still open")), 3000))]);
+  }
+
+  for (const form of ["WebSocket", "SSE"] as const) {
+    for (const count of [1, 2]) {
+      it(`closes a ${form} stream of ${count} account(s) once the sign-in is gone, before the next event is sent`, async () => {
+        const accounts = Array.from({ length: count }, newAccount);
+        const token = await tokenFor(accounts);
+        const client = await open(form, token);
+        try {
+          await kv.delete(grantKey(token));
+          advance(6 * MINUTE);
+          await ingest(accounts[0], makeEvent(`r7-gone-${form}-${count}`));
+          const code = await client.ended();
+          if (form === "WebSocket") expect(code).toBe(1000);
+          expect(client.inbox.count(`r7-gone-${form}-${count}`)).toBe(0);
+        } finally { await client.close(); }
+      });
+
+      it(`keeps a ${form} stream of ${count} account(s) open and complete for a day while nothing changes`, async () => {
+        const accounts = Array.from({ length: count }, newAccount);
+        github.answer = lists(accounts);
+        const token = await tokenFor(accounts);
+        const client = await open(form, token);
+        const reads = kv.reads;
+        try {
+          for (let i = 0; i < 288; i++) {
+            advance(5 * MINUTE);
+            const account = accounts[i % count];
+            await ingest(account, makeEvent(`r7-day-${form}-${count}-${i}`));
+            await client.inbox.delivered(`r7-day-${form}-${count}-${i}`);
+          }
+          // One read per check, 4 to 6 minutes apart; one question to GitHub an hour.
+          expect(kv.reads - reads).toBeLessThanOrEqual(288);
+          expect(github.calls).toBeGreaterThanOrEqual(20);
+          expect(github.calls).toBeLessThanOrEqual(24);
+        } finally { await client.close(); }
+      }, 60_000);
+    }
+
+    it(`stops one account's events on a ${form} stream once the sign-in no longer lists it, and keeps the rest`, async () => {
+      const [a, b] = [newAccount(), newAccount()];
+      const token = await tokenFor([a, b]);
+      const client = await open(form, token);
+      try {
+        advance(6 * MINUTE);
+        await refreshed(token, [a]);
+        await ingest(b, makeEvent(`r7-removed-${form}`));
+        await ingest(a, makeEvent(`r7-kept-${form}`));
+        await client.inbox.delivered(`r7-kept-${form}`);
+        await ingest(b, makeEvent(`r7-removed-later-${form}`));
+        await settle(client.inbox, a, `r7-kept-${form}`);
+        expect(client.inbox.count(`r7-removed-${form}`)).toBe(0);
+        expect(client.inbox.count(`r7-removed-later-${form}`)).toBe(0);
+        expect(github.calls).toBe(0);
+      } finally { await client.close(); }
+    });
+  }
+
+  it("asks GitHub itself after an hour without a refresh, and stops an account GitHub no longer lists", async () => {
+    const [a, b] = [newAccount(), newAccount()];
+    github.answer = lists([a]);
+    const client = await open("WebSocket", await tokenFor([a, b]));
+    try {
+      advance(61 * MINUTE);
+      await ingest(b, makeEvent("r7-github-removed"));
+      await ingest(a, makeEvent("r7-github-kept"));
+      await client.inbox.delivered("r7-github-kept");
+      expect(client.inbox.count("r7-github-removed")).toBe(0);
+      expect(github.calls).toBe(1);
+    } finally { await client.close(); }
+  });
+
+  it("stores a GitHub token pair renewed for the stream, and changes nothing else in the sign-in", async () => {
+    const a = newAccount();
+    github.answer = (authorization) =>
+      authorization === "Bearer ghu_renewed" ? lists([a])() : new Response("{}", { status: 401 });
+    const token = await tokenFor([a]);
+    const before = JSON.parse((await kv.get(grantKey(token))) as string);
+    before.props.githubRefreshToken = "ghr_test";
+    await kv.put(grantKey(token), JSON.stringify(before));
+    const client = await open("WebSocket", token);
+    try {
+      advance(61 * MINUTE);
+      await ingest(a, makeEvent("r7-renewed"));
+      await client.inbox.delivered("r7-renewed");
+      expect(github.renewals).toBe(1);
+      expect(JSON.parse((await kv.get(grantKey(token))) as string)).toEqual({
+        ...before,
+        props: { ...before.props, githubAccessToken: "ghu_renewed", githubRefreshToken: "ghr_renewed" },
+      });
+    } finally { await client.close(); }
+  });
+
+  it("closes the stream when GitHub refuses the credential, and leaves the sign-in to the next refresh", async () => {
+    const a = newAccount();
+    github.answer = () => new Response("{}", { status: 401 });
+    const token = await tokenFor([a]);
+    const client = await open("WebSocket", token);
+    try {
+      advance(61 * MINUTE);
+      await ingest(a, makeEvent("r7-refused"));
+      expect(await client.ended()).toBe(1000);
+      expect(client.inbox.count("r7-refused")).toBe(0);
+      expect(await kv.get(grantKey(token))).not.toBeNull();
+    } finally { await client.close(); }
+  });
+
+  for (const cause of ["GitHub", "the sign-in record"] as const) {
+    it(`keeps delivering while ${cause} cannot be read, and closes 2 hours after the last confirmation`, async () => {
+      const a = newAccount();
+      const client = await open("WebSocket", await tokenFor([a]));
+      kv.failing = cause === "the sign-in record";
+      try {
+        advance(100 * MINUTE);
+        await ingest(a, makeEvent(`r7-outage-${cause}`));
+        await client.inbox.delivered(`r7-outage-${cause}`);
+        advance(21 * MINUTE);
+        await ingest(a, makeEvent(`r7-outage-late-${cause}`));
+        expect(await client.ended()).toBe(1000);
+        expect(client.inbox.count(`r7-outage-late-${cause}`)).toBe(0);
+      } finally { kv.failing = false; await client.close(); }
+    });
+  }
+
+  it("closes the stream when the sign-in itself has run out, 30 days after the last refresh", async () => {
+    const a = newAccount();
+    github.answer = lists([a]);
+    const client = await open("WebSocket", await tokenFor([a]));
+    try {
+      advance(30 * 24 * 60 * MINUTE);
+      await ingest(a, makeEvent("r7-run-out"));
+      expect(await client.ended()).toBe(1000);
+      expect(client.inbox.count("r7-run-out")).toBe(0);
+    } finally { await client.close(); }
+  });
+
+  it("keeps the order of events that arrive while the sign-in is being read", async () => {
+    const a = newAccount();
+    const client = await open("WebSocket", await tokenFor([a]));
+    try {
+      advance(6 * MINUTE);
+      const ids = Array.from({ length: 5 }, (_, i) => `r7-order-${i}`);
+      for (const id of ids) await ingest(a, makeEvent(id));
+      await client.inbox.delivered(ids[4]);
+      expect(client.inbox.messages.map((m) => m.event_id).filter(Boolean)).toEqual(ids);
+    } finally { await client.close(); }
+  });
+
+  for (const form of ["WebSocket", "SSE"] as const) {
+    it(`closes the ${form} client when the only store connection ends, so that it can reconnect`, async () => {
+      const a = newAccount();
+      const client = await open(form, await tokenFor([a]));
+      try {
+        await runInDurableObject(storeOf(a), async (instance, state) => {
+          for (const ws of state.getWebSockets()) ws.close(1012, "restart");
+          for (const writer of (instance as any).sseWriters) await writer.close();
+        });
+        await client.ended();
+      } finally { await client.close(); }
+    });
+  }
 });

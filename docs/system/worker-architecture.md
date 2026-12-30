@@ -73,7 +73,12 @@ The sweep runs on a Durable Object Alarm. The first request schedules it 24 hour
 
 - WebSockets are accepted through the Hibernatable WebSocket API, so a connection survives the store hibernating.
 - SSE writers live in the store's memory. They are cut when the store is evicted.
-- For a connection that reads several accounts, the Worker opens an upstream connection to each store and merges them into one. The upstreams' first confirmations are not passed on; the Worker sends one confirmation carrying `stores`. With one account, the request is passed straight to the store.
+- The Worker opens an upstream connection to each store and relays them as one. With several accounts, the upstreams' first confirmations are not passed on; the Worker sends one confirmation carrying `stores`. With one account, the store's confirmation is passed on as it is.
+- Messages from the stores are put in one queue and passed on in order. Reading the sign-in again ([Real-time delivery](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/event-stream.md) R-7) happens inside that queue, so the order does not change.
+- The clock for reading again is the arrival of messages, not a timer. A bridge's ping comes every 25 seconds and the SSE heartbeat every 30. A connection on which nothing arrives has nothing to pass on and costs no reads.
+- The relay runs as long as the connection. Cloudflare puts no limit on a Worker's duration while the client is connected ([limits](https://developers.cloudflare.com/workers/platform/limits/)), and charges neither for duration nor for WebSocket messages ([pricing](https://developers.cloudflare.com/workers/platform/pricing/)). What it costs is CPU time.
+- KV allows 1,000 operations per invocation (one connection), and 100,000 reads a day on the free plan ([KV limits](https://developers.cloudflare.com/kv/platform/limits/)). At 288 a day, one connection reaches the limit after about three and a half days. From then on it is treated like any failed read: it closes within 2 hours, and the count starts over on reconnecting.
+- A change in KV can take 60 seconds or more to be visible in other locations ([How KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/)). Noticing it can be that much later.
 
 ## MCP tools
 
@@ -96,7 +101,7 @@ Kept in KV (`OAUTH_KV`) as follows.
 | `cimd:<SHA-256 of the client_id URL>` | A Client ID Metadata Document that passed validation | 60–3600 seconds |
 
 - `user_code` and the binding value themselves are not kept. The 20 letters of `user_code` are the set of RFC 8628 §6.1.
-- The readable accounts are asked of GitHub at sign-in and again on every refresh ([OAuth authentication](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/oauth.md) R-9). After installing the App on another organization, it becomes readable at the next refresh.
+- The readable accounts are asked of GitHub at sign-in and again on every refresh. A `/events` connection without a refresh asks once an hour too, and uses the answer for itself only ([OAuth authentication](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/oauth.md) R-9). After installing the App on another organization, it becomes readable at the next refresh.
 - The GitHub tokens in the grant are kept for that question only. GitHub's access token lives 8 hours and its refresh token 6 months; using the refresh token once replaces both.
 - A refresh writes the grant once, after GitHub has answered, because KV takes one write per second per key. A refused write is tried once more after 1.1 seconds. The work continues when the caller disconnects (`waitUntil`), so that a pair GitHub has renewed is not lost.
 
