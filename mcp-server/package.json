@@ -1,6 +1,6 @@
 {
   "name": "github-webhook-mcp",
-  "version": "0.12.7",
+  "version": "0.12.8",
   "description": "MCP server bridging GitHub webhooks via Cloudflare Worker",
   "type": "module",
   "bin": {
