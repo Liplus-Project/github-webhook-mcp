@@ -73,7 +73,12 @@ Worker の中だけで使う経路：
 
 - WebSocket は Hibernatable WebSocket API で受ける。保存先が休止しても接続は残る。
 - SSE の書き手は保存先のメモリにある。保存先が退避されると切れる。
-- 複数のアカウントを読む接続では、Worker が保存先ごとに上流の接続を開いて 1 本にまとめる。上流の最初の確認は流さず、Worker が `stores` を付けた確認を 1 通送る。1 つのアカウントなら、保存先にそのまま渡す。
+- Worker が保存先ごとに上流の接続を開き、1 本にまとめて中継する。複数のアカウントなら、上流の最初の確認は流さず、Worker が `stores` を付けた確認を 1 通送る。1 つのアカウントなら、保存先の確認をそのまま流す。
+- 保存先からのメッセージは、1 本の列に並べて順に流す。サインインの読み直し（[リアルタイム配信](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/event-stream.ja.md) R-7）はこの列の中で行うので、順序は変わらない。
+- 読み直しの時計はメッセージの到着で、タイマーは使わない。ブリッジの ping は 25 秒ごと、SSE の heartbeat は 30 秒ごとに来る。何も来ない接続には、流す物も読み取りも無い。
+- 中継は接続のあいだ続く。Cloudflare は、クライアントがつながっているあいだ Worker の実行時間を制限せず（[limits](https://developers.cloudflare.com/workers/platform/limits/)）、実行時間にも WebSocket のメッセージの数にも課金しない（[pricing](https://developers.cloudflare.com/workers/platform/pricing/)）。かかるのは CPU 時間である。
+- KV の操作は 1 回の呼び出し（1 接続）で 1,000 回まで、無料プランの読み取りは 1 日 100,000 回まで（[KV limits](https://developers.cloudflare.com/kv/platform/limits/)）。1 日 288 回なら、1 本の接続は 3 日半ほどで上限に着く。その後は読めない時と同じ扱いで、長くて 2 時間で閉じ、つなぎ直しで数え直しになる。
+- KV の変更がほかの拠点で見えるまで、60 秒かそれ以上かかることがある（[How KV works](https://developers.cloudflare.com/kv/concepts/how-kv-works/)）。その分、気付くのは遅れうる。
 
 ## MCP のツール
 
@@ -96,7 +101,7 @@ KV（`OAUTH_KV`）に、次の形で置く。
 | `cimd:<client_id の URL の SHA-256>` | 検証を通った Client ID Metadata Document | 60〜3600 秒 |
 
 - `user_code` と結び付けの値そのものは残さない。`user_code` の 20 文字は、RFC 8628 §6.1 の集合である。
-- 読めるアカウントは、サインインの時と refresh のたびに GitHub に聞く（[OAuth 認証](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/oauth.ja.md) R-9）。App を新しい組織に入れたら、次の refresh で読めるようになる。
+- 読めるアカウントは、サインインの時と refresh のたびに GitHub に聞く。refresh の無い `/events` の接続も 1 時間に 1 回聞くが、答えはその接続だけで使う（[OAuth 認証](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/oauth.ja.md) R-9）。App を新しい組織に入れたら、次の refresh で読めるようになる。
 - grant の中の GitHub の token は、この問い合わせのためだけに置く。GitHub の access token の寿命は 8 時間、refresh token は 6 か月で、refresh token を 1 度使うと両方が替わる。
 - refresh は、GitHub の答えを得てから grant を 1 度だけ書く。KV が同じキーへの書き込みを 1 秒に 1 回しか受けないためである。書き込みが断られたら 1.1 秒後にもう 1 度だけ試す。呼び出し元が切れても処理は続け（`waitUntil`）、GitHub が更新した組を失わないようにする。
 

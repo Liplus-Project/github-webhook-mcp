@@ -35,7 +35,7 @@ MCP host -- stdio -- local bridge (mcp-server/)
 
 | Part | Job | Main code |
 |---|---|---|
-| Worker entry | Routing, the order of webhook checks, authorization of `/mcp` and `/events`, merging delivery across accounts | `worker/src/index.ts` |
+| Worker entry | Routing, the order of webhook checks, authorization of `/mcp` and `/events`, relaying delivery from the stores | `worker/src/index.ts` |
 | Ingest checks | GitHub's source ranges, rate limits and the quota query, signature comparison | `worker/src/github-ip.ts`, `worker/src/rate-limit.ts`, `worker/src/signature.ts` |
 | `TenantRegistry` (Durable Object) | Installation-to-account mapping, events received per account per hour | `worker/src/tenant.ts` |
 | `WebhookStore` (Durable Object) | Event storage, counts, lists and fetches, the processed mark, deletion, WebSocket / SSE delivery | `worker/src/store.ts` |

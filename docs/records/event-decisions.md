@@ -57,3 +57,6 @@ Requirements: [Polling](https://github.com/Liplus-Project/github-webhook-mcp/blo
 Requirements: [Real-time delivery](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/event-stream.md)
 
 - **The bridge uses WebSocket.** The connection survives the store hibernating. An SSE connection lives in the store's memory, so hibernation or eviction cuts it, and events in between can be missed. SSE stays for checking connectivity and for clients that cannot use WebSocket.
+- **On a connection without a refresh for an hour, the Worker asks GitHub instead of closing.** Closing would make a bridge refresh and reconnect. But a client that only listens would be cut every hour with nothing changed, losing the notices in between, and the connections of one sign-in would all refresh at once ([#348](https://github.com/Liplus-Project/github-webhook-mcp/issues/348)).
+  - The answer is not written to the record, so that it never overwrites the token pair of a refresh running alongside with older content. GitHub's refresh token can be used once, so only a renewed pair is written.
+- **Reading again is caused by arriving messages, not by a timer.** The check sits right before passing on, so nothing depends on a timer surviving. The interval varies each time to keep connections opened together from checking together (same issue).
