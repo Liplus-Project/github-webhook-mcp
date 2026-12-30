@@ -142,7 +142,7 @@ Notifications are one-way: they include event type, repo, action, title, sender,
 OAuth client registration and tokens are stored in:
 
 - `~/.github-webhook-mcp/oauth-client.json` (dynamic client registration; only written when the Worker does not support Client ID Metadata Documents)
-- `~/.github-webhook-mcp/oauth-tokens.json` (access + refresh tokens, and the `client_id` they were issued to)
+- `~/.github-webhook-mcp/oauth-tokens.json` (access + refresh tokens, the `client_id` they were issued to and the Worker that issued them)
 
 Delete these files to force a fresh authorization flow.
 
@@ -209,8 +209,8 @@ The Worker purges stored events automatically so Durable Object storage stays bo
 4. You enter the code on the consent page. The Worker checks it, binds that browser with a short-lived cookie and redirects to GitHub's standard `https://github.com/login/oauth/authorize`, with `redirect_uri` pinned to the Worker's own `/oauth/callback` (no localhost).
 5. You sign in on GitHub and approve. GitHub redirects back to `${WEBHOOK_WORKER_URL}/oauth/callback?code=<code>&state=<state>`. The Worker completes only for the browser bound in step 4, then exchanges the code for a GitHub access token (confidential client), fetches your GitHub profile + installations, and issues its own opaque access/refresh token pair bound to that grant. The browser tab shows "Authorization complete".
 6. Meanwhile the proxy polls `${WEBHOOK_WORKER_URL}/oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll`, the same state and its PKCE `code_verifier`. It receives `authorization_pending` until the callback completes, then receives the Worker-issued token pair on the next poll.
-7. The Worker resolves your accessible GitHub installations (your user account plus any organizations where the GitHub App is installed) and binds them to the OAuth session, so events from any of those tenants surface through the same MCP session.
-8. Subsequent calls reuse the access token and silently refresh it five minutes before expiry. On `401` from the Worker or `invalid_grant` during refresh, the proxy first re-reads its tokens file (in case a sibling process has already rotated) and only falls back to a fresh web flow when no newer refresh token is on disk.
+7. The Worker resolves your accessible GitHub installations (your user account plus any organizations where the GitHub App is installed) and binds them to the OAuth session, so events from any of those tenants surface through the same MCP session. It asks GitHub again on every refresh, so changes to your memberships or installations are picked up at the next refresh.
+8. Subsequent calls reuse the access token and silently refresh it five minutes before expiry. On `401` from the Worker or `invalid_grant` during refresh, the proxy first re-reads its tokens file (in case a sibling process has already rotated) and only falls back to a fresh web flow when no newer refresh token is on disk. When the Worker answers that it cannot confirm the sign-in right now (`503`), the call fails, the tokens are kept, and the next call tries again. Saved tokens are used only with the Worker that issued them.
 
 A Worker that does not advertise `web_authorization_endpoint` (released before client-bound sign-in) gets the earlier request shape, and the proxy warns on stderr to update the Worker. A Worker that has been updated refuses sign-in links from older proxies with an "Update required" page; saved tokens keep working and refreshing, so update the proxy first, then the Worker.
 

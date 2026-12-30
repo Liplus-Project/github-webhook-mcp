@@ -33,11 +33,11 @@ MCP ホストと Worker の間に立つローカルブリッジの部品と約�
 
 | ファイル | 中身 |
 |---|---|
-| `oauth-tokens.json` | access token と refresh token、期限、発行先の `client_id`、形の印（`flow: "web"`） |
-| `oauth-client.json` | 登録（DCR）したクライアント。URL 形式の `client_id` でのサインインは、このファイルを変えない |
+| `oauth-tokens.json` | access token と refresh token、期限、発行先の `client_id`、Worker の origin（`worker_origin`）、形の印（`flow: "web"`） |
+| `oauth-client.json` | 登録（DCR）したクライアントと、Worker の origin（`worker_origin`）。URL 形式の `client_id` でのサインインは、このファイルを変えない |
 | `web-auth-<scope>.json` | サインインの調停の記録。token も secret も入れない |
 
-`oauth-tokens.json` と `oauth-client.json` は Worker ごとに分かれていない。つなぐ Worker を変えた時は、二つを消してからサインインし直す。
+`oauth-tokens.json` と `oauth-client.json` は、それぞれ 1 つの Worker の記録を持つ。つなぐ Worker を変えると、ブリッジは前の Worker の物と記録された中身を使わずにサインインを求め、その結果で置き換える。古いブリッジが保存したファイルには `worker_origin` が無く、設定中の Worker の物とみなす。そのファイルのまま Worker を変える時は、先に二つを消す。
 
 ## サインインの調停
 

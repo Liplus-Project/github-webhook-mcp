@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 import vm from 'node:vm';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import * as oauthClient from '../server/oauth-client.js';
 
 const sources = [
   ['JS', new URL('../server/index.js', import.meta.url)],
@@ -16,6 +17,9 @@ const sources = [
 ];
 const invalidGrant = () => Object.assign(new Error('synthetic invalid_grant'), {
   status: 400, bodyText: '{"error":"invalid_grant"}',
+});
+const unavailable = () => Object.assign(new Error('synthetic temporarily_unavailable'), {
+  status: 503, bodyText: '{"error":"temporarily_unavailable"}',
 });
 const expired = (refresh_token = 'old') => ({
   flow: 'web', access_token: 'expired', refresh_token, expires_at: 1,
@@ -47,6 +51,7 @@ async function harness(url, { disk, refresh, observer = false } = {}) {
     Date: { now: () => now },
     setImmediate,
     TOKEN_FILE: 'synthetic-only', TOKENS_FLOW_MARKER: 'web',
+    WORKER_ORIGIN: 'https://worker.example', belongsToWorker: oauthClient.belongsToWorker,
     readFile: async () => {
       reads++;
       const value = disk ? disk(now, reads) : expired();
@@ -143,6 +148,24 @@ for (const [language, url] of sources) {
       assert.deepEqual(h.waits, []);
       assert.equal(h.fallbacks(), 1);
       assert.equal(h.lock(), null);
+    });
+    test(`${language} ${entry}: a retryable refresh error starts no sign-in and keeps the tokens for the next call`, async () => {
+      let down = true;
+      const h = await harness(url, { refresh: async () => { if (down) throw unavailable(); return usable(); } });
+      await assert.rejects(h.get(entry), { message: 'synthetic temporarily_unavailable' });
+      assert.equal(h.fallbacks(), 0);
+      assert.deepEqual(h.waits, []);
+      down = false;
+      assert.equal(await h.get(entry), 'recovered');
+      assert.deepEqual(h.calls, ['old', 'old']);
+    });
+    test(`${language} ${entry}: a retryable error during recovery starts no sign-in`, async () => {
+      const h = await harness(url, {
+        disk: () => expired('new'),
+        refresh: async (token) => { throw token === 'old' ? invalidGrant() : unavailable(); },
+      });
+      await assert.rejects(h.get(entry), { message: 'synthetic temporarily_unavailable' });
+      assert.equal(h.fallbacks(), 0);
     });
     test(`${language} ${entry}: usable newer disk token avoids redundant refresh`, async () => {
       const h = await harness(url, { disk: () => usable('new'), refresh: async () => { throw invalidGrant(); } });

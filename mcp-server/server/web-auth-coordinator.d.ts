@@ -7,6 +7,7 @@ export interface CoordinatedTokens {
   refresh_token?: string;
   expires_at?: number;
   client_id?: string;
+  worker_origin?: string;
   web_auth?: { scope: string; generation: string };
 }
 export function webAuthScope(workerUrl: string, tokenDir: string): Promise<{

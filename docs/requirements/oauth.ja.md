@@ -35,8 +35,8 @@
   - 同意画面と結果画面は、別のサイトの枠に入れられず（`frame-ancestors 'none'`、`X-Frame-Options: DENY`）、キャッシュされず（`Cache-Control: no-store`）、Referer を送らない（`Referrer-Policy: no-referrer`）。フォームの送り先は自 origin と `https://github.com` に限る。
 - **R-7 GitHub からの戻り** — `GET /oauth/callback` は、要求が受付中で期限内であり、ブラウザの cookie が R-6 で結び付けた値と一致するときだけ処理する。
   - 合わなければ GitHub のコードを交換せず、要求も変えずに `400` の画面を返す。GitHub が拒否（`access_denied`）を返したときやコードが無いときも、この検査の後で要求を拒否済みにする。
-  - 合えば GitHub のコードを access token に交換し、利用者と、その利用者が使える GitHub App のインストール先（`GET /user/installations`、最大 100 件）を取り、Worker 独自の token の組を発行して要求を承認済みにする。cookie を消し、タブを閉じてよいと伝える画面を返す。
-  - GitHub との交換やプロフィールの取得に失敗したら `502` の画面を返す。
+  - 合えば GitHub のコードを access token に交換し、利用者と、その利用者が使える GitHub App のインストール先（`GET /user/installations`、全ページ）を取り、Worker 独自の token の組を発行して要求を承認済みにする。cookie を消し、タブを閉じてよいと伝える画面を返す。
+  - GitHub との交換やプロフィールの取得に失敗したら `502` の画面を返す。インストール先の一覧だけが読めなければ、本人のアカウントだけでサインインを終え、次の refresh（R-9）で一覧を読み直す。
 - **R-8 承認待ちの poll** — `POST /oauth/token` の `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll` は `state`、`client_id`、`code_verifier` を受ける。
   - `state` か `client_id` が欠けていれば `400 invalid_request`。クライアントを R-2 で検査し、要求の `client_id` が違えば `400 expired_token`。
   - 状態を返す前に `code_verifier` の SHA-256 が challenge と一致することを確かめ、合わないか欠けていれば `400 invalid_grant`。
@@ -45,13 +45,17 @@
 - **R-9 refresh** — `POST /oauth/token` の `grant_type=refresh_token` は `refresh_token` と `client_id` を受け、access token と refresh token を新しい組に替える。前の組は使えなくなる。
   - 無効・期限切れ・入れ替え済みの refresh token、発行先と違う `client_id` は `400 invalid_grant`。クライアントは R-2 で検査する。
   - access token の寿命は 1 時間、refresh token の寿命は 30 日とする。
+  - 組を替える前に、その利用者が使えるインストール先のアカウントを GitHub に聞き直し（全ページ）、答えを新しい組の読めるアカウントとして保存する。
+  - 保存した GitHub の access token が受け付けられなければ、保存した GitHub の refresh token で更新し、GitHub が返した組を保存する。同じサインインの refresh が重なったときは、ほかの refresh が保存した組を使う。
+  - GitHub が資格情報はもう有効でないと答えたら、そのサインインの記録を消して `400 invalid_grant` を返す。access token が拒否され、GitHub の refresh token が無いときも同じ。
+  - GitHub から使える答えが得られなければ（つながらない、10 秒を超える、5xx、頻度の制限、一覧が途中までしか読めない）、token の組・読めるアカウント・寿命のどれも変えない。今の access token が有効なあいだは、今の組を残り時間と一緒に `200` で返す。切れた後は `503` と `{"error": "temporarily_unavailable"}`、`Retry-After` を返し、同じ refresh token でやり直せる。GitHub がすでに更新した組だけは保存する。
 - **R-10 API の認可** — `/mcp` と `/events` は `Authorization: Bearer <access_token>` を求める。
   - ヘッダが無ければ `401` と `WWW-Authenticate: Bearer realm="github-webhook-mcp"`。無効・期限切れ・発行元の記録が無い token は `401` と `{"error": "invalid_token", "error_description": …}`。
-  - 通った要求は、サインインした利用者のアカウントと、R-7 で取ったインストール先のアカウントを読める（MCP ツール R-2）。
+  - 通った要求は、サインインした利用者のアカウントと、R-7 か最後の refresh（R-9）で取ったインストール先のアカウントを読める（MCP ツール R-2）。
 
 ### ブリッジ
 
-- **R-11 クライアントの選び方** — メタデータが `client_id_metadata_document_supported: true` を示し、`issuer` が https なら、`<issuer の origin>/oauth/client-metadata.json` を `client_id` にして登録をしない。それ以外（`wrangler dev` の http など）は登録（R-2）を使い、`oauth-client.json` に保存して再利用する。
+- **R-11 クライアントの選び方** — メタデータが `client_id_metadata_document_supported: true` を示し、`issuer` が https なら、`<issuer の origin>/oauth/client-metadata.json` を `client_id` にして登録をしない。それ以外（`wrangler dev` の http など）は登録（R-2）を使い、Worker の origin と一緒に `oauth-client.json` に保存し、その Worker にだけ再利用する。origin の無い保存は、設定中の Worker の物とみなす。
   - サインインで得た token には発行先の `client_id` を一緒に保存し、refresh ではそれを送る。`client_id` を持たない古い token は `oauth-client.json` の登録クライアントで refresh する。
 - **R-12 接続先の検査** — メタデータの `authorization_endpoint`、`web_authorization_endpoint`、`token_endpoint`、`registration_endpoint` と、R-5 の `verification_uri` は、`WEBHOOK_WORKER_URL` と同じ origin の http(s) の URL（userinfo なし）に限る。外れたら、ブラウザ起動・登録・開始・poll・refresh のどれもせずに失敗する。`issuer` は接続先に使わない。
   - poll と refresh はリダイレクトを追わない。`code_verifier` は始めたプロセスの外（プロセス間の通信、token の保存ファイル、ログ）に出さない。
@@ -60,7 +64,9 @@
 - **R-14 ツール呼び出し中のサインイン** — 使える token が無いままツールが呼ばれたら、サインインを裏で続けたまま、すぐに `isError: true` の応答を返す。応答には同意画面の URL、URL とは別の行に `user_code` と「このクライアントが開いたページにだけ入力し、他人に渡さない」旨の注意、残りの有効時間（分）、サインイン後に同じ呼び出しをやり直す案内を入れる。`user_code` は stderr にも出す。
   - 承認が済めば次の呼び出しは通常どおり処理し、済んでいなければ同じ応答を返す。開始の準備（発見・登録・開始）は最大 15 秒待ち、承認の窓は 600 秒とする。
 - **R-15 token の保持と更新** — token は `~/.github-webhook-mcp/oauth-tokens.json`（所有者だけが読める権限）に、現行の形であることを示す印と一緒に保存し、印の無い古い形のファイルは使わない。
-  - access token の期限の 5 分前から refresh する。refresh が失敗したらサインイン（R-14）に戻る。
+  - token には、発行した Worker の origin を一緒に保存する。別の origin の物と記録された token は送らず（observer でも同じ。ポーリング R-6）、サインイン（R-14）に進む。その token は、今の Worker でのサインインが終わるまでファイルに残す。
+  - origin の無い token（古いブリッジが保存した物）は設定中の Worker の物とみなし、次の保存で origin を書く。
+  - access token の期限の 5 分前から refresh する。refresh が失敗したらサインイン（R-14）に戻る。Worker が `429` か 5xx を返したときは戻らず、その呼び出しをエラーで返し、token を残して、次の呼び出しで refresh をやり直す。
   - refresh が `invalid_grant` で失敗したら、別のプロセスが先に入れ替えた可能性があるので、保存ファイルを最大 1 秒、50 ms ごとに読み直す。新しい refresh token が見つかれば、期限まで 5 分を超える（または期限の無い）access token を持つならそれを使い、そうでなければ refresh を最大 2 回試す。同じ refresh token は 2 度試さない。見つからなければサインインに戻る。`invalid_grant` 以外の失敗では読み直しを待たない。
   - プロセス内の同時の refresh は 1 本にまとめ、成功・失敗のどちらでも解放する。
 - **R-16 プロセス間の調停** — 同じ OS ユーザー・同じ Worker URL・同じ保存ディレクトリのプロセスどうしでは、サインインを 1 つのプロセス（owner）だけが行う。
@@ -87,13 +93,13 @@
 - **R-6** — 正しいコード（小文字やハイフン無しでも可）で GitHub の認可画面へ送られ、その `redirect_uri` が Worker の callback である。別サイトからの送信は `403`。外れが 5 回で要求が拒否される。Cancel で拒否される。結び付いた要求を別のブラウザで開いても入力できない。同意画面に枠の禁止のヘッダが付く。従来形式のリンクでは要求が作られない。
 - **R-7** — 結び付けの cookie の無い戻りは、GitHub のコードを交換せずに `400` になる。GitHub の拒否は次の poll で `access_denied` になる。
 - **R-8** — 承認前の poll は `authorization_pending`。`code_verifier` の合わない poll は承認の前後とも `invalid_grant` で、token は返らない。開始・同意・戻り・poll を通すと token が出る。同じ `state` の 2 回目の poll は `expired_token`。
-- **R-9** — refresh の後、前の access token と refresh token はどちらも使えない。
+- **R-9** — refresh の後、前の access token と refresh token はどちらも使えない。読めるアカウントは、その時に GitHub が示す物になる（100 件を超えても同じ）。GitHub の access token が切れていても refresh は成功し、その次も成功する。GitHub が拒否した資格情報では `invalid_grant` になり、サインインの記録が消える。GitHub が答えないあいだは記録が変わらず、その後に同じ refresh token が使える。重なった refresh は GitHub での更新を 1 回だけ行い、すべて成功する。
 - **R-10** — Bearer の無い要求と未知の token は `401` になる。Worker を再起動しても保存した token は使える。
-- **R-11** — CIMD を示す https の Worker では登録の要求が出ず、文書の URL が `client_id` になる。示さない Worker では登録に戻る。古い token は登録クライアントで、CIMD で得た token は文書の URL で refresh される。
+- **R-11** — CIMD を示す https の Worker では登録の要求が出ず、文書の URL が `client_id` になる。示さない Worker では登録に戻る。古い token は登録クライアントで、CIMD で得た token は文書の URL で refresh される。別の Worker で登録したクライアントは使われない。
 - **R-12** — 別の origin の `authorization_endpoint`・`web_authorization_endpoint`・`token_endpoint`・`verification_uri` を返す Worker に対し、ブラウザが 1 度も起動しない。`code_verifier` は poll の要求にだけ載る。
 - **R-13** — `&` や `"` や `%VAR%` を含む URL がそのまま 1 つの引数で渡り、どの OS でも shell が使われない。http(s) でない URL では起動しない。起動の失敗でツール呼び出しは落ちない。
 - **R-14** — token の無い状態で呼ぶと、すぐに `isError: true` で URL と別行の `user_code` が返る。承認の後、同じ呼び出しが成功する。開始の準備が止まったときは 15 秒で失敗が返る。
-- **R-15** — 古い形のファイル・壊れたファイルは使われない。`invalid_grant` の後、別のプロセスが 1 秒以内に保存した新しい token が使われ、同時の呼び出しも 1 回の回復を共有する。読み直しても新しいものが無ければ 1 秒でサインインに戻る。正常な refresh と有効な token では待ちが入らない。
+- **R-15** — 古い形のファイル・壊れたファイルは使われない。`invalid_grant` の後、別のプロセスが 1 秒以内に保存した新しい token が使われ、同時の呼び出しも 1 回の回復を共有する。読み直しても新しいものが無ければ 1 秒でサインインに戻る。正常な refresh と有効な token では待ちが入らない。別の Worker の物と記録された token は送られず、新しいサインインが終わるまでファイルに残る。origin の無い token は使われ、refresh で origin が付く。refresh の `503` ではサインインが始まらず、次の呼び出しでやり直す。
 - **R-16** — 3 つのブリッジを同時に呼んでも、ブラウザは 1 度だけ開き、3 つとも同じ URL と `user_code` を返し、承認後はすべて成功する。Worker URL か保存ディレクトリが違えば別々のサインインになる。owner が落ちれば待っていた 1 つが owner を引き継ぐ。知らない相手がポートを使っているときは、ブラウザも別ポートも使わずに限られた時間で失敗する。
 
 ## 確認方法
@@ -106,15 +112,15 @@ CI テストは `mcp-server/test/` が `node --test`、`worker/test/` が `npm t
 - **R-4** — `oauth.test.ts`「GET /oauth/client-metadata.json serves the bridge document whose client_id is its own URL」「first-party CIMD client completes authorize/poll/refresh without registration or document fetch」、`client-metadata.test.ts`「the first-party bridge document passes the same validator」「the Worker's own document resolves locally without any network access」。
 - **R-5** — `oauth.test.ts`「web_authorization issues a Worker-chosen state and a user_code that is not in any URL」「web_authorization requires an S256 code_challenge」。
 - **R-6** — `oauth.test.ts`「correct user_code on the consent page redirects to GitHub with Worker-pinned redirect_uri」「user_code is accepted case-insensitively and without the dash」「consent page sends anti-framing headers」「legacy authorize links with a client-chosen state are refused and create no state」「consent page for an unknown request is an error page without a form」「cross-site consent submissions are refused」「wrong user_codes are counted and the request is denied at the limit」「Cancel on the consent page denies the request」「an accepted user_code is single-use: a second browser cannot bind the same request」。
-- **R-7** — `oauth.test.ts`「callback without the browser binding is refused before any code exchange」「GitHub access_denied on /oauth/callback surfaces as access_denied on next poll」「new-user onboarding: start + consent + callback + poll issues tokens」「callback reads the user's installations (one page of 100) into the grant's readable accounts」「callback answers 502 when the GitHub code exchange or the profile fetch fails」。
+- **R-7** — `oauth.test.ts`「callback without the browser binding is refused before any code exchange」「GitHub access_denied on /oauth/callback surfaces as access_denied on next poll」「new-user onboarding: start + consent + callback + poll issues tokens」「callback reads every page of the user's installations into the grant's readable accounts」「callback answers 502 when the GitHub code exchange or the profile fetch fails」。
 - **R-8** — `oauth.test.ts`「POST /oauth/token(web_authorization_poll) returns authorization_pending while state is pending」「poll without the matching code_verifier is refused, before and after approval」「new-user onboarding: start + consent + callback + poll issues tokens」「polling the same state twice returns expired_token after the first consume」「unsupported grant_type returns 400 unsupported_grant_type」。
-- **R-9** — `oauth.test.ts`「refresh_token rotation invalidates the previous access and refresh tokens」「access tokens live 1 hour and refresh tokens 30 days, for issued and rotated pairs alike」。
+- **R-9** — `oauth.test.ts`「refresh_token rotation invalidates the previous access and refresh tokens」「access tokens live 1 hour and refresh tokens 30 days, for issued and rotated pairs alike」、`oauth-refresh.test.ts` の全 17 件。
 - **R-10** — `oauth.test.ts`「authenticateApiRequest rejects missing Bearer」「authenticateApiRequest rejects unknown token」「process-restart: tokens stored in KV remain valid across fresh authenticator invocations」。
-- **R-11** — `oauth-client.test.mjs` の全 3 件、`web-auth-bridge.test.mjs`「`${label}: a CIMD-advertising Worker gets the metadata-document client_id and no registration`」「`${label}: a Worker without CIMD support falls back to dynamic client registration`」「`${label}: pre-#254 tokens refresh with the saved DCR registration`」「`${label}: CIMD-issued tokens refresh with their metadata-document client_id`」。
+- **R-11** — `oauth-client.test.mjs` の全 3 件、`web-auth-bridge.test.mjs`「`${label}: a CIMD-advertising Worker gets the metadata-document client_id and no registration`」「`${label}: a Worker without CIMD support falls back to dynamic client registration`」「`${label}: pre-#254 tokens refresh with the saved DCR registration`」「`${label}: CIMD-issued tokens refresh with their metadata-document client_id`」「`${label}: tokens and registration recorded for another Worker are not used, and stay until a new sign-in completes`」。
 - **R-12** — `web-auth-security.test.mjs`「same-origin metadata is accepted and normalized」「cross-origin or non-http endpoints in discovery are rejected」「beginWebAuthorization sends a PKCE challenge and keeps the verifier local」「beginWebAuthorization refuses a cross-origin or non-http verification_uri」「beginWebAuthorization refuses malformed start responses」「a Worker without web_authorization_endpoint gets the earlier same-origin request shape」、`web-auth-bridge.test.mjs`「`${label}: a foreign ${field} in discovery is refused before any browser launch`」（`authorization_endpoint` / `web_authorization_endpoint` / `token_endpoint`）。
 - **R-13** — `open-browser.test.mjs` の全 10 件。
 - **R-14** — `web-auth-required.test.mjs` の全 5 件、`web-auth-bridge.test.mjs`「`${label}: bound flow shows the user_code, opens the consent URL without a shell and polls with the PKCE verifier`」「`${label}: failed polling releases the in-process promise and a later tool retries`」「published bridge keeps the 15s phase-1 limit when discovery is stalled」。
-- **R-15** — `migration.test.mjs` の全 7 件、`refresh-recovery.test.mjs` のうち observer を扱う 2 種を除く全件（「`${language} ${entry}: delayed disk generation and concurrent callers share recovery`」「`${language} ${entry}: ${name} expires bounded wait and preserves fallback`」「`${language} ${entry}: other refresh errors do not wait`」「`${language} ${entry}: successful refresh and valid cache have no wait`」「`${language}: both access-token entrances share one recovery operation`」ほか）。
+- **R-15** — `migration.test.mjs` の全 7 件、`refresh-recovery.test.mjs` のうち observer を扱う 2 種を除く全件（「`${language} ${entry}: delayed disk generation and concurrent callers share recovery`」「`${language} ${entry}: ${name} expires bounded wait and preserves fallback`」「`${language} ${entry}: other refresh errors do not wait`」「`${language} ${entry}: successful refresh and valid cache have no wait`」「`${language}: both access-token entrances share one recovery operation`」ほか）、`web-auth-bridge.test.mjs`「`${label}: tokens and registration recorded for another Worker are not used, and stay until a new sign-in completes`」「`${label}: tokens without a recorded Worker keep working and get it at the next save`」、`observer.test.mjs`「`${label}: observer uses saved tokens only with the Worker they were issued by`」。
 - **R-16** — `web-auth-coordination.test.mjs` の全 12 件、`web-auth-bridge.test.mjs`「`${label}: three stdio bridges return shared pending immediately and all resume after approval`」、`web-auth-security.test.mjs`「the coordinator carries the user_code to waiters and refuses a malformed one」。
 
 ## 実現

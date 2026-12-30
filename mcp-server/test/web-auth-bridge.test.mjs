@@ -162,7 +162,10 @@ for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [fals
 
 const CIMD_CLIENT_ID = "https://worker.example/oauth/client-metadata.json";
 const POLL_GRANT = "urn:ietf:params:oauth:grant-type:web_authorization_poll";
-const readJson = async (file) => JSON.parse(await readFile(file, "utf8").catch(() => "null"));
+// null while the file is missing or another process is halfway through writing it.
+const readJson = async (file) => {
+  try { return JSON.parse(await readFile(file, "utf8")); } catch { return null; }
+};
 
 for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [false]) {
   const label = twin ? "development twin" : "published bridge";
@@ -267,6 +270,39 @@ for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [fals
       assert.equal(f.state.polls.length, 0);
     });
   }
+}
+
+for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [false]) {
+  const label = twin ? "development twin" : "published bridge";
+  const saved = { flow: "web", access_token: "synthetic-saved-access", refresh_token: "synthetic-saved-refresh" };
+  test(`${label}: tokens and registration recorded for another Worker are not used, and stay until a new sign-in completes`, async (t) => {
+    const f = await fixture(t, twin);
+    const other = { ...saved, client_id: "other-client", expires_at: Date.now() + 3600_000, worker_origin: "https://other.example" };
+    await writeFile(f.tokenFile, JSON.stringify(other));
+    await writeFile(join(f.tokenDir, "oauth-client.json"), JSON.stringify({
+      client_id: "other-client", grant_types: [POLL_GRANT, "refresh_token"], worker_origin: "https://other.example" }));
+    const call = await f.bridge();
+    assert.match((await call()).content[0].text, /Open this URL in your browser/);
+    assert.equal(f.state.refreshes.length, 0);
+    assert.equal(f.state.registration, 1);
+    assert.deepEqual(await readJson(f.tokenFile), other);
+    f.state.approve = true;
+    await until(async () => (await readJson(f.tokenFile))?.web_auth);
+    assert.equal((await readJson(f.tokenFile)).worker_origin, f.workerUrl);
+    assert.equal((await readJson(join(f.tokenDir, "oauth-client.json"))).worker_origin, f.workerUrl);
+    assert.ok(f.state.polls.every((poll) => poll.client_id === "synthetic-client"));
+    assert.ok(!(await call()).isError);
+  });
+
+  test(`${label}: tokens without a recorded Worker keep working and get it at the next save`, async (t) => {
+    const f = await fixture(t, twin);
+    await writeFile(f.tokenFile, JSON.stringify({ ...saved, client_id: "synthetic-client", expires_at: 1 }));
+    const call = await f.bridge();
+    assert.ok(!(await call()).isError);
+    assert.equal(f.state.refreshes.length, 1);
+    assert.equal((await readJson(f.tokenFile)).worker_origin, f.workerUrl);
+    assert.equal((await f.browsers()).length, 0);
+  });
 }
 
 test("published bridge keeps the 15s phase-1 limit when discovery is stalled", { timeout: 25_000 }, async (t) => {

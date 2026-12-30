@@ -74,7 +74,15 @@ import { checkClientMetadataFetchRateLimit, rateLimitResponse } from "./rate-lim
 /** GitHub web OAuth endpoints. */
 const GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize";
 const GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token";
-const GITHUB_USER_API = "https://api.github.com/user";
+const GITHUB_API_ORIGIN = "https://api.github.com";
+const GITHUB_USER_API = `${GITHUB_API_ORIGIN}/user`;
+/** Per-request limit on the GitHub calls a refresh waits for. */
+const GITHUB_REFRESH_TIMEOUT_MS = 10_000;
+/** How long a refresh looks for a GitHub token pair stored by a parallel one. */
+const SIBLING_RENEWAL_ATTEMPTS = 4;
+const SIBLING_RENEWAL_INTERVAL_MS = 500;
+/** Retry-After (seconds) of a refresh GitHub could not confirm. */
+const REFRESH_RETRY_AFTER = 30;
 
 /** Custom grant type for the bridge-polling half of the web OAuth flow. */
 const WEB_AUTH_POLL_GRANT = "urn:ietf:params:oauth:grant-type:web_authorization_poll";
@@ -94,7 +102,8 @@ export interface GitHubUserProps {
   githubRefreshToken: string | null;
   /**
    * All account IDs (user + orgs) whose App installations the user can access.
-   * Populated via GET /user/installations at authorization time.
+   * Read from GET /user/installations at sign-in and again on every refresh,
+   * which is what the stored GitHub tokens above are kept for.
    */
   accessibleAccountIds: number[];
 }
@@ -967,28 +976,53 @@ async function handleTokenRefresh(
     return oauthError("invalid_grant", "Grant not found or client mismatch", 400);
   }
 
-  // Rotate: delete old tokens, issue new ones.
-  await deleteAccessToken(env.OAUTH_KV, grant.access_token);
-  await deleteRefreshToken(env.OAUTH_KV, grant.refresh_token);
+  // Nothing of ours is rotated before GitHub has answered.
+  const check = await recheckGitHubAccess(env, grant);
+  // Another refresh or a revocation may have written the grant meanwhile.
+  const current = await getGrant(env.OAUTH_KV, grant.grant_id);
+  if (!current) {
+    return oauthError("invalid_grant", "Grant not found or client mismatch", 400);
+  }
+  if (check.status === "rejected") {
+    await deleteRefreshToken(env.OAUTH_KV, refreshTokenIn);
+    await revokeGrant(env, grant.grant_id);
+    console.log(`[oauth] grant revoked: GitHub credential no longer valid grant=${grant.grant_id}`);
+    return oauthError("invalid_grant", "GitHub authorization is no longer valid; sign in again", 400);
+  }
+  if (check.status === "unavailable") {
+    if (check.renewed) {
+      // GitHub's refresh tokens are single-use: keep the new pair, nothing else.
+      await putGrant(env.OAUTH_KV, { ...current, props: { ...current.props, ...check.renewed } });
+    }
+    return unconfirmedRefresh(env, current);
+  }
 
+  // Rotate: issue new tokens, then delete the old ones.
   const newAccess = randomToken(32);
   const newRefresh = randomToken(32);
+  const issuedAt = nowSec();
 
-  grant.access_token = newAccess;
-  grant.refresh_token = newRefresh;
-  grant.updated_at = new Date(now * 1000).toISOString();
-
-  await putGrant(env.OAUTH_KV, grant);
+  await putGrant(env.OAUTH_KV, {
+    ...current,
+    props: { ...current.props, ...check.renewed, accessibleAccountIds: check.accountIds },
+    access_token: newAccess,
+    refresh_token: newRefresh,
+    updated_at: new Date(issuedAt * 1000).toISOString(),
+  });
   await putAccessToken(env.OAUTH_KV, {
     access_token: newAccess,
     grant_id: grant.grant_id,
-    expires_at: now + ACCESS_TOKEN_TTL,
+    expires_at: issuedAt + ACCESS_TOKEN_TTL,
   });
   await putRefreshToken(env.OAUTH_KV, {
     refresh_token: newRefresh,
     grant_id: grant.grant_id,
-    expires_at: now + REFRESH_TOKEN_TTL,
+    expires_at: issuedAt + REFRESH_TOKEN_TTL,
   });
+  // `grant` is the record as read at the start: a pair a parallel refresh has
+  // issued since then belongs to its caller and stays valid.
+  await deleteAccessToken(env.OAUTH_KV, grant.access_token);
+  await deleteRefreshToken(env.OAUTH_KV, grant.refresh_token);
 
   return jsonResponse({
     access_token: newAccess,
@@ -997,6 +1031,178 @@ async function handleTokenRefresh(
     refresh_token: newRefresh,
     scope: grant.scope,
   });
+}
+
+/**
+ * Answer a refresh that GitHub could not confirm. Nothing is rotated and no
+ * lifetime is extended. While the current access token is valid, the current
+ * pair is returned with the time it has left, because released bridges start a
+ * new sign-in on any refresh error. After that the error is retryable.
+ */
+async function unconfirmedRefresh(env: OAuthEnv, grant: GrantRecord): Promise<Response> {
+  const access = await getAccessToken(env.OAUTH_KV, grant.access_token);
+  const remaining = access ? access.expires_at - nowSec() : 0;
+  if (remaining > 0) {
+    return jsonResponse({
+      access_token: grant.access_token,
+      token_type: "Bearer",
+      expires_in: remaining,
+      refresh_token: grant.refresh_token,
+      scope: grant.scope,
+    });
+  }
+  return jsonResponse(
+    {
+      error: "temporarily_unavailable",
+      error_description: "GitHub could not confirm the authorization right now; retry later with the same refresh token",
+    },
+    { status: 503, headers: { "Retry-After": String(REFRESH_RETRY_AFTER) } },
+  );
+}
+
+// ── GitHub access recheck on refresh ──────────────────────────────
+
+type GitHubTokenPair = Pick<GitHubUserProps, "githubAccessToken" | "githubRefreshToken">;
+
+type AccountList =
+  | { status: "ok"; accountIds: number[] }
+  /** GitHub answered 401: it does not accept this access token. */
+  | { status: "rejected" }
+  /** No usable answer; says nothing about the credential. */
+  | { status: "unavailable" };
+
+/** `renewed` is a pair GitHub issued during the check; the caller must store it. */
+type AccessCheck =
+  | { status: "ok"; accountIds: number[]; renewed?: GitHubTokenPair }
+  | { status: "rejected" }
+  | { status: "unavailable"; renewed?: GitHubTokenPair };
+
+/** Ask GitHub which accounts the grant's user can read now. */
+async function recheckGitHubAccess(env: OAuthEnv, grant: GrantRecord): Promise<AccessCheck> {
+  const { githubUserId, githubAccessToken, githubRefreshToken } = grant.props;
+  const first = await fetchAccessibleAccountIds(githubUserId, githubAccessToken);
+  if (first.status !== "rejected") return first;
+  if (!githubRefreshToken) return { status: "rejected" };
+
+  const renewal = await renewGitHubToken(env, githubRefreshToken);
+  if (renewal.status === "unavailable") return { status: "unavailable" };
+
+  let renewed: GitHubTokenPair | undefined;
+  let accessToken: string | null;
+  if (renewal.status === "ok") {
+    renewed = renewal.pair;
+    accessToken = renewed.githubAccessToken;
+  } else {
+    // A parallel refresh may have used this single-use token first.
+    accessToken = await findSiblingRenewal(env, grant);
+    if (!accessToken) return { status: "rejected" };
+  }
+
+  const second = await fetchAccessibleAccountIds(githubUserId, accessToken);
+  // A token GitHub has just issued being refused is not a revocation; the next
+  // refresh settles it through the refresh token.
+  if (second.status !== "ok") return { status: "unavailable", renewed };
+  return { ...second, renewed };
+}
+
+/** The access token a parallel refresh stored on the grant, or null. */
+async function findSiblingRenewal(env: OAuthEnv, grant: GrantRecord): Promise<string | null> {
+  for (let attempt = 0; attempt < SIBLING_RENEWAL_ATTEMPTS; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, SIBLING_RENEWAL_INTERVAL_MS));
+    const stored = await getGrant(env.OAUTH_KV, grant.grant_id);
+    if (!stored) return null;
+    if (stored.props.githubAccessToken !== grant.props.githubAccessToken) return stored.props.githubAccessToken;
+  }
+  return null;
+}
+
+/**
+ * Renew an expired GitHub user access token. GitHub reports errors in the JSON
+ * body of a 200; only `bad_refresh_token` / `invalid_grant` say that this
+ * refresh token is dead. Anything else (outage, rate limit, a Worker
+ * configuration error) leaves the credential undecided.
+ */
+async function renewGitHubToken(
+  env: OAuthEnv,
+  refreshToken: string,
+): Promise<{ status: "ok"; pair: GitHubTokenPair } | { status: "rejected" | "unavailable" }> {
+  let status = 0;
+  let body: { access_token?: string; refresh_token?: string; error?: string } | null = null;
+  try {
+    const res = await fetch(GITHUB_TOKEN_URL, {
+      method: "POST",
+      headers: {
+        "Accept": "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "github-webhook-mcp",
+      },
+      body: new URLSearchParams({
+        client_id: env.GITHUB_CLIENT_ID,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+      }).toString(),
+      signal: AbortSignal.timeout(GITHUB_REFRESH_TIMEOUT_MS),
+    });
+    status = res.status;
+    body = await res.json();
+  } catch {
+    // Unreachable, timed out, or not JSON.
+  }
+  if (body?.error === "bad_refresh_token" || body?.error === "invalid_grant") return { status: "rejected" };
+  if (status !== 200 || !body?.access_token) {
+    console.log(`[oauth] github token renewal unavailable status=${status} error=${body?.error}`);
+    return { status: "unavailable" };
+  }
+  return {
+    status: "ok",
+    pair: { githubAccessToken: body.access_token, githubRefreshToken: body.refresh_token ?? null },
+  };
+}
+
+/**
+ * The user's own account plus every account whose App installation the user can
+ * access, over all pages of GET /user/installations. All or nothing: a page
+ * that fails never yields a shorter list.
+ */
+async function fetchAccessibleAccountIds(userId: number, accessToken: string): Promise<AccountList> {
+  const ids = new Set([userId]);
+  let url: string | null = `${GITHUB_USER_API}/installations?per_page=100`;
+  try {
+    while (url) {
+      const res: Response = await fetch(url, {
+        headers: {
+          "Authorization": `Bearer ${accessToken}`,
+          "User-Agent": "github-webhook-mcp",
+          "Accept": "application/vnd.github+json",
+        },
+        signal: AbortSignal.timeout(GITHUB_REFRESH_TIMEOUT_MS),
+      });
+      if (res.status === 401) return { status: "rejected" };
+      if (!res.ok) {
+        console.log(`[oauth] github installations unavailable status=${res.status}`);
+        return { status: "unavailable" };
+      }
+      const data = await res.json() as { installations: Array<{ account: { id: number } | null }> };
+      for (const { account } of data.installations) {
+        if (account) ids.add(account.id);
+      }
+      url = nextPage(res.headers.get("Link"));
+    }
+  } catch (err) {
+    console.log(`[oauth] github installations unavailable: ${err}`);
+    return { status: "unavailable" };
+  }
+  return { status: "ok", accountIds: [...ids] };
+}
+
+/** The rel="next" URL of a GitHub Link header, or null on the last page. */
+function nextPage(link: string | null): string | null {
+  const next = link?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
+  if (!next) return null;
+  // The token goes with the request, so the page must be on GitHub's API.
+  if (new URL(next).origin !== GITHUB_API_ORIGIN) throw new Error("unexpected pagination origin");
+  return next;
 }
 
 // ── GitHub profile + installations fetch ──────────────────────────
@@ -1015,30 +1221,10 @@ async function fetchGitHubProps(
   if (!userRes.ok) return null;
   const user = await userRes.json() as { id: number; login: string };
 
-  let accessibleAccountIds: number[] = [user.id];
-  try {
-    const installRes = await fetch(
-      "https://api.github.com/user/installations?per_page=100",
-      {
-        headers: {
-          "Authorization": `Bearer ${accessToken}`,
-          "User-Agent": "github-webhook-mcp",
-          "Accept": "application/vnd.github+json",
-        },
-      },
-    );
-    if (installRes.ok) {
-      const installData = await installRes.json() as {
-        installations?: Array<{ account: { id: number } }>;
-      };
-      if (installData.installations) {
-        const ids = installData.installations.map((i) => i.account.id);
-        accessibleAccountIds = [...new Set([user.id, ...ids])];
-      }
-    }
-  } catch {
-    // Non-fatal — fall back to user-only access.
-  }
+  // Non-fatal at sign-in: start with the user's own account, and the next
+  // refresh reads the list again.
+  const accounts = await fetchAccessibleAccountIds(user.id, accessToken);
+  const accessibleAccountIds = accounts.status === "ok" ? accounts.accountIds : [user.id];
 
   return {
     githubUserId: user.id,
@@ -1129,8 +1315,8 @@ export { WEB_AUTH_POLL_INTERVAL };
 export { WEB_AUTH_POLL_GRANT };
 
 /**
- * Revoke a grant (and all its tokens). Exposed for future /oauth/revoke or
- * admin operations; currently unused from the HTTP surface.
+ * Revoke a grant (and all its tokens). Used when GitHub no longer accepts the
+ * stored credential on refresh.
  */
 export async function revokeGrant(env: OAuthEnv, grantId: string): Promise<void> {
   const grant = await getGrant(env.OAUTH_KV, grantId);

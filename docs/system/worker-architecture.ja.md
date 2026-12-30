@@ -96,7 +96,9 @@ KV（`OAUTH_KV`）に、次の形で置く。
 | `cimd:<client_id の URL の SHA-256>` | 検証を通った Client ID Metadata Document | 60〜3600 秒 |
 
 - `user_code` と結び付けの値そのものは残さない。`user_code` の 20 文字は、RFC 8628 §6.1 の集合である。
-- 読めるアカウントはサインインの時に 1 度だけ GitHub に聞き、refresh では聞き直さない。App を新しい組織に入れたら、サインインし直すと読めるようになる。
+- 読めるアカウントは、サインインの時と refresh のたびに GitHub に聞く（[OAuth 認証](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/oauth.ja.md) R-9）。App を新しい組織に入れたら、次の refresh で読めるようになる。
+- grant の中の GitHub の token は、この問い合わせのためだけに置く。GitHub の access token の寿命は 8 時間、refresh token は 6 か月で、refresh token を 1 度使うと両方が替わる。
+- refresh は、GitHub の答えを得てから grant を 1 度だけ書く。KV が同じキーへの書き込みを 1 秒に 1 回しか受けないためである。書き込みが断られたら 1.1 秒後にもう 1 度だけ試す。呼び出し元が切れても処理は続け（`waitUntil`）、GitHub が更新した組を失わないようにする。
 
 ## 認可要求の結び付け
 
@@ -109,7 +111,7 @@ KV（`OAUTH_KV`）に、次の形で置く。
 
 `state` を知るだけでは token を受け取れず、同意画面を通らない GitHub からの戻りは拒否される。同意画面のフォームは、別の cookie `__Host-gwm_form`（`SameSite=Strict`）と隠し項目の一致で守る。コードと検証値の比較は定数時間で行う。
 
-GitHub との通信は `https://github.com/login/oauth/authorize`（ブラウザ）、`POST https://github.com/login/oauth/access_token`、`https://api.github.com/user`、`https://api.github.com/user/installations` である。
+GitHub との通信は `https://github.com/login/oauth/authorize`（ブラウザ）、`POST https://github.com/login/oauth/access_token`（コードの交換と token の更新）、`https://api.github.com/user`、`https://api.github.com/user/installations` である。
 
 ## URL 形式の `client_id`
 

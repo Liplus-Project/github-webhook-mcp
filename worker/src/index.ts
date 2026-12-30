@@ -164,7 +164,11 @@ export default {
       url.pathname.startsWith("/oauth/") ||
       url.pathname === "/.well-known/oauth-authorization-server"
     ) {
-      const res = await handleOAuthRequest(request, env);
+      const pending = handleOAuthRequest(request, env);
+      // A refresh that has renewed the GitHub token must store the new pair
+      // even when the caller disconnects.
+      ctx.waitUntil(pending.then(() => {}, () => {}));
+      const res = await pending;
       if (res) return res;
     }
 

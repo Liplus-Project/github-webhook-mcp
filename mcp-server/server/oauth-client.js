@@ -30,6 +30,24 @@ export function clientMetadataUrl(metadata, workerUrl) {
   return `${url.origin}${CLIENT_METADATA_PATH}`;
 }
 
+/** The origin recorded with saved tokens and registrations. */
+export function workerOrigin(workerUrl) {
+  try {
+    return new URL(workerUrl).origin;
+  } catch {
+    return workerUrl; // Unusable anyway; discovery reports it.
+  }
+}
+
+/**
+ * Whether a saved record may be used with this Worker. Files written before the
+ * origin was recorded count as the configured Worker's, so updating the bridge
+ * signs nobody out; the next save records the origin.
+ */
+export function belongsToWorker(saved, origin) {
+  return saved.worker_origin === undefined || saved.worker_origin === origin;
+}
+
 /**
  * Pick the client_id for a new web authorization. `registerDcr` is only called
  * on the fallback path, so a Worker that supports CIMD never sees a

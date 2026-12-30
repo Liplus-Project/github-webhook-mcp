@@ -96,7 +96,9 @@ Kept in KV (`OAUTH_KV`) as follows.
 | `cimd:<SHA-256 of the client_id URL>` | A Client ID Metadata Document that passed validation | 60–3600 seconds |
 
 - `user_code` and the binding value themselves are not kept. The 20 letters of `user_code` are the set of RFC 8628 §6.1.
-- The readable accounts are asked of GitHub once, at sign-in, and not again on refresh. After installing the App on another organization, signing in again makes it readable.
+- The readable accounts are asked of GitHub at sign-in and again on every refresh ([OAuth authentication](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/oauth.md) R-9). After installing the App on another organization, it becomes readable at the next refresh.
+- The GitHub tokens in the grant are kept for that question only. GitHub's access token lives 8 hours and its refresh token 6 months; using the refresh token once replaces both.
+- A refresh writes the grant once, after GitHub has answered, because KV takes one write per second per key. A refused write is tried once more after 1.1 seconds. The work continues when the caller disconnects (`waitUntil`), so that a pair GitHub has renewed is not lost.
 
 ## Binding an authorization request
 
@@ -109,7 +111,7 @@ One request is bound to two parties.
 
 Knowing `state` alone does not yield tokens, and a return from GitHub that did not pass the consent page is refused. The consent form is guarded by another cookie, `__Host-gwm_form` (`SameSite=Strict`), matching a hidden field. Codes and verification values are compared in constant time.
 
-The endpoints used on GitHub are `https://github.com/login/oauth/authorize` (browser), `POST https://github.com/login/oauth/access_token`, `https://api.github.com/user` and `https://api.github.com/user/installations`.
+The endpoints used on GitHub are `https://github.com/login/oauth/authorize` (browser), `POST https://github.com/login/oauth/access_token` (code exchange and token renewal), `https://api.github.com/user` and `https://api.github.com/user/installations`.
 
 ## URL-form `client_id`
 

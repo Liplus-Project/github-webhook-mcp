@@ -57,10 +57,12 @@ import {
   validateOAuthMetadata,
   type ValidatedOAuthMetadata,
 } from "../../mcp-server/server/web-auth-security.js";
-import { refreshClientId, selectOAuthClient } from "../../mcp-server/server/oauth-client.js";
+import { belongsToWorker, refreshClientId, selectOAuthClient, workerOrigin } from "../../mcp-server/server/oauth-client.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const WORKER_URL = process.env.WEBHOOK_WORKER_URL || "https://github-webhook.smgjp.com";
+/** Recorded with saved tokens and registrations; they are used with this Worker only. */
+const WORKER_ORIGIN = workerOrigin(WORKER_URL);
 const CHANNEL_ENABLED = process.env.WEBHOOK_CHANNEL !== "0";
 const OBSERVER_ENABLED = process.env.WEBHOOK_OBSERVER === "1";
 
@@ -71,6 +73,8 @@ interface TokenData {
   flow?: string;
   /** client_id the grant was issued to (CIMD URL or DCR id); absent before #254. */
   client_id?: string;
+  /** Origin of the Worker that issued the tokens; absent in older files. */
+  worker_origin?: string;
   access_token: string;
   refresh_token?: string;
   expires_at?: number; // Unix timestamp in ms
@@ -94,6 +98,8 @@ async function loadTokens(): Promise<TokenData | null> {
     if (!parsed || parsed.flow !== TOKENS_FLOW_MARKER) {
       return null;
     }
+    // Left on disk: only a completed sign-in with this Worker replaces it.
+    if (!belongsToWorker(parsed, WORKER_ORIGIN)) return null;
     return parsed;
   } catch {
     return null;
@@ -102,7 +108,7 @@ async function loadTokens(): Promise<TokenData | null> {
 
 async function saveTokens(tokens: TokenData): Promise<void> {
   await mkdir(TOKEN_DIR, { recursive: true });
-  await writeFile(TOKEN_FILE, JSON.stringify(tokens, null, 2), { mode: 0o600 });
+  await writeFile(TOKEN_FILE, JSON.stringify({ ...tokens, worker_origin: WORKER_ORIGIN }, null, 2), { mode: 0o600 });
 }
 
 let _cachedTokens: TokenData | null = null;
@@ -141,6 +147,8 @@ async function discoverOAuthMetadata(signal?: AbortSignal): Promise<OAuthMetadat
 
 interface ClientRegistration {
   client_id: string;
+  /** Origin of the Worker the client is registered with; absent in older files. */
+  worker_origin?: string;
   client_secret?: string;
   redirect_uris?: string[];
   grant_types?: string[];
@@ -149,7 +157,8 @@ interface ClientRegistration {
 async function loadClientRegistration(): Promise<ClientRegistration | null> {
   try {
     const data = await readFile(CLIENT_REG_FILE, "utf-8");
-    return JSON.parse(data) as ClientRegistration;
+    const reg = JSON.parse(data) as ClientRegistration;
+    return belongsToWorker(reg, WORKER_ORIGIN) ? reg : null;
   } catch {
     return null;
   }
@@ -158,7 +167,7 @@ async function loadClientRegistration(): Promise<ClientRegistration | null> {
 async function saveClientRegistration(reg: ClientRegistration, assertOwner: () => void): Promise<void> {
   await mkdir(TOKEN_DIR, { recursive: true });
   assertOwner();
-  writeFileSync(CLIENT_REG_FILE, JSON.stringify(reg, null, 2), { mode: 0o600 });
+  writeFileSync(CLIENT_REG_FILE, JSON.stringify({ ...reg, worker_origin: WORKER_ORIGIN }, null, 2), { mode: 0o600 });
 }
 
 async function ensureClientRegistration(
@@ -332,7 +341,7 @@ async function performOAuthFlow(): Promise<TokenData> {
       const data = await pollForWebAuthToken(metadata, client, request.state, request.code_verifier,
         request.expires_in, signal);
       if (!data.access_token) throw new Error("Token response missing access_token");
-      return { flow: TOKENS_FLOW_MARKER, client_id: client.client_id,
+      return { flow: TOKENS_FLOW_MARKER, worker_origin: WORKER_ORIGIN, client_id: client.client_id,
         access_token: data.access_token, refresh_token: data.refresh_token,
         expires_at: data.expires_in ? Date.now() + data.expires_in * 1000 : undefined };
     },
@@ -428,6 +437,16 @@ function isInvalidGrantError(err: unknown): boolean {
   return body.includes("invalid_grant");
 }
 
+/**
+ * A refresh the Worker could not decide right now (GitHub or the Worker is
+ * unavailable). The saved tokens stay good for a later refresh, so this must
+ * not start a new sign-in.
+ */
+function isRetryableRefreshError(err: unknown): boolean {
+  const status = (err as RefreshError | null)?.status;
+  return typeof status === "number" && (status === 429 || status >= 500);
+}
+
 // Only invalid_grant recovery pays this bounded disk-publication wait.
 const REFRESH_RECOVERY_WAIT_MS = 1_000;
 const REFRESH_RECOVERY_INTERVAL_MS = 50;
@@ -451,6 +470,7 @@ async function tryRefreshViaDiskReread(previousRefreshToken: string): Promise<To
       } catch (err) {
         console.error("[oauth] disk-reread refresh also failed:",
           err instanceof Error ? err.message : err);
+        if (isRetryableRefreshError(err)) throw err;
         if (!isInvalidGrantError(err) || attempts >= REFRESH_RECOVERY_MAX_ATTEMPTS) {
           return null;
         }
@@ -541,6 +561,7 @@ async function getAccessToken(): Promise<string> {
         _cachedTokens = await refreshWithRecovery(_cachedTokens.refresh_token, _cachedTokens.client_id);
         return _cachedTokens.access_token;
       } catch (err) {
+        if (isRetryableRefreshError(err)) throw err;
         console.error("[oauth] refresh failed, falling back to full OAuth flow:", (err as Error).message || err);
       }
     } else {
@@ -590,6 +611,7 @@ async function getAccessTokenForToolCall(): Promise<string> {
         _cachedTokens = await refreshWithRecovery(_cachedTokens.refresh_token, _cachedTokens.client_id);
         return _cachedTokens.access_token;
       } catch (err) {
+        if (isRetryableRefreshError(err)) throw err;
         console.error(
           "[oauth] refresh failed, starting web flow in background:",
           (err as Error).message || err,
