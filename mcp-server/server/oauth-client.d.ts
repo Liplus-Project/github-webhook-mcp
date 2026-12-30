@@ -11,6 +11,8 @@ export function clientMetadataUrl(
   metadata: AuthorizationServerMetadata | null | undefined,
   workerUrl: string,
 ): string | null;
+export function workerOrigin(workerUrl: string): string;
+export function belongsToWorker(saved: { worker_origin?: string }, origin: string): boolean;
 export function selectOAuthClient(
   metadata: AuthorizationServerMetadata,
   workerUrl: string,

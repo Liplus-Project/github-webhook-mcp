@@ -17,7 +17,7 @@
  *     verifiers are refused
  *   - polling returns authorization_pending while state is pending
  *   - callback → pending poll turns into an approved token pair on next poll
- *   - the callback reads one page of 100 installations into the grant and
+ *   - the callback reads every page of the installations into the grant and
  *     answers 502 when the code exchange or the profile fetch fails
  *   - refresh_token rotation invalidates the previous token pair
  *   - access tokens live 1 hour and refresh tokens 30 days (clock moved ahead)
@@ -653,13 +653,22 @@ test("GitHub access_denied on /oauth/callback surfaces as access_denied on next 
 
 // ── Callback: installations and upstream failures ────────────────────
 
-test("callback reads the user's installations (one page of 100) into the grant's readable accounts", async () => {
+test("callback reads every page of the user's installations into the grant's readable accounts", async () => {
   const env = makeEnv();
   const clientId = await registerClient(env);
-  const { access_token } = await onboardUser(env, clientId, { id: 501, login: "installs" }, [501, 601, 701]);
+  const second = "https://api.github.com/user/installations?per_page=100&page=2";
+  extraFetch = (req) => {
+    if (req.url === second) return Response.json({ installations: [{ account: { id: 801 } }] });
+    if (!req.url.startsWith("https://api.github.com/user/installations")) return null;
+    return Response.json(
+      { installations: [501, 601, 701].map((id) => ({ account: { id } })) },
+      { headers: { Link: `<${second}>; rel="next", <${second}>; rel="last"` } },
+    );
+  };
+  const { access_token } = await onboardUser(env, clientId, { id: 501, login: "installs" }, []);
 
   const installCalls = fetchLog.filter((u) => u.startsWith("https://api.github.com/user/installations"));
-  assert.deepEqual(installCalls, ["https://api.github.com/user/installations?per_page=100"]);
+  assert.deepEqual(installCalls, ["https://api.github.com/user/installations?per_page=100", second]);
 
   const authResult = await authenticateApiRequest(new Request(`${WORKER}/mcp`, {
     headers: { Authorization: `Bearer ${access_token}` },
@@ -667,7 +676,7 @@ test("callback reads the user's installations (one page of 100) into the grant's
   assert.ok("auth" in authResult);
   assert.deepEqual(
     [...authResult.auth.props.accessibleAccountIds].sort((a, b) => a - b),
-    [501, 601, 701],
+    [501, 601, 701, 801],
   );
 });
 

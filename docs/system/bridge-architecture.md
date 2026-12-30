@@ -33,11 +33,11 @@ They are kept in `~/.github-webhook-mcp/`.
 
 | File | Content |
 |---|---|
-| `oauth-tokens.json` | Access and refresh tokens, expiry, the `client_id` they were issued to, and the format mark (`flow: "web"`) |
-| `oauth-client.json` | The registered (DCR) client. A sign-in with a URL-form `client_id` does not change this file |
+| `oauth-tokens.json` | Access and refresh tokens, expiry, the `client_id` they were issued to, the Worker's origin (`worker_origin`), and the format mark (`flow: "web"`) |
+| `oauth-client.json` | The registered (DCR) client and the Worker's origin (`worker_origin`). A sign-in with a URL-form `client_id` does not change this file |
 | `web-auth-<scope>.json` | The coordination record of a sign-in. Holds no token and no secret |
 
-`oauth-tokens.json` and `oauth-client.json` are not separated per Worker. When switching to another Worker, delete both and sign in again.
+Each of `oauth-tokens.json` and `oauth-client.json` holds the record of one Worker. After switching to another Worker, the bridge does not use what is recorded for the previous one and asks for a sign-in, whose result replaces it. A file saved by an older bridge has no `worker_origin` and counts as the configured Worker's: when switching with such a file, delete both files first.
 
 ## Sign-in coordination
 

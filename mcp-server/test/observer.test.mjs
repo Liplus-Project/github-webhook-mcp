@@ -50,6 +50,16 @@ for (const twin of process.env.WEBHOOK_TEST_TWIN === "1" ? [false, true] : [fals
     await until(() => f.state.sockets.length === 1);
   });
 
+  test(`${label}: observer uses saved tokens only with the Worker they were issued by`, async (t) => {
+    const f = await fixture(t, { twin, channel: true });
+    await f.save({ ...valid(), worker_origin: "https://other.example" });
+    authRequired(await f.call());
+    assert.equal(f.state.calls.length, 0);
+    assert.equal(f.state.upgrades.length, 0);
+    await f.save({ ...valid(), worker_origin: f.workerUrl });
+    assert.deepEqual(await f.call(), toolResult(raw(3)));
+  });
+
   test(`${label}: initial expired token does not start WS or refresh`, async (t) => {
     const f = await fixture(t, { twin, channel: true, tokens: { ...valid(), expires_at: Date.now() - 1 } });
     authRequired(await f.call());

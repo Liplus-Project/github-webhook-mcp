@@ -214,7 +214,15 @@ export async function deleteWebAuthState(
 // ── Grant + token records ─────────────────────────────────────────
 
 export async function putGrant(kv: KVNamespace, record: GrantRecord): Promise<void> {
-  await putJson(kv, `grant:${record.grant_id}`, record, REFRESH_TOKEN_TTL);
+  const write = () => putJson(kv, `grant:${record.grant_id}`, record, REFRESH_TOKEN_TTL);
+  try {
+    await write();
+  } catch {
+    // KV refuses a second write to one key within a second, which bridges
+    // refreshing the same grant together can cause.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await write();
+  }
 }
 
 export async function getGrant(kv: KVNamespace, grantId: string): Promise<GrantRecord | null> {
