@@ -115,5 +115,6 @@ The endpoints used on GitHub are `https://github.com/login/oauth/authorize` (bro
 
 - A value starting with `<scheme>:` is treated as a URL. Registration issues base64url values, which never contain `:`, so the two do not collide.
 - The document of the Worker's own origin is built without any network access and goes through the same validation as an outside one. §5 of the draft (client-id-metadata-document-02) allows associating metadata by means other than fetching.
+- The consent page shows the host of an outside URL-form `client_id`, following §8.5 of the same draft.
 - An outside document goes through the cache, the rate bucket, A and AAAA over DNS-over-HTTPS (`cloudflare-dns.com`), then the fetch of the body. One resolution makes three outbound requests.
 - IPv4 is judged against a list of special-use ranges; IPv6 is allowed only inside `2000::/3`, minus the special-use blocks there. A value that does not parse counts as special-use.

@@ -21,7 +21,7 @@ Measurements written with a date or version are the values of that time. Nothing
 
 ## Identifying the client
 
-- **CIMD was added with DCR left in place.** Clients registered before, and clients that do not use a URL as `client_id`, keep working. The MCP specification 2026-07-28 sets the order as pre-registration, CIMD, DCR (rechecked on 2026-12-30). TypeScript SDK v1.27.1 likewise picks CIMD when it is advertised and DCR otherwise.
+- **CIMD was added with DCR left in place.** Clients registered before, and clients that do not use a URL as `client_id`, keep working. The MCP specification 2026-07-28 sets the order as pre-registration, CIMD, DCR (rechecked on 2026-12-30). It makes CIMD a SHOULD, and DCR a MAY kept for backward compatibility. TypeScript SDK v1.27.1 likewise picks CIMD when it is advertised and DCR otherwise.
 - **Whether to remove DCR is not decided yet.** Removal from the specification is at the earliest the first revision on or after 2027-07-28. That is when removal becomes possible, and the actual removal may come later (registry rechecked on 2026-12-30). Even once it leaves the specification, SDKs need not drop it. It will be decided after seeing clients move ([#254](https://github.com/Liplus-Project/github-webhook-mcp/issues/254)).
 - **It was not put in the same release as the MCP revision change.** Users restarting would have landed on two possible breakages at once.
 - **The Worker serves the bridge's document.** It needs no outside setup or hosting, works for a self-hosted Worker, puts no outside host in the path of a sign-in, and the document changes together with the code's version. The drawback is that `client_id` differs per Worker, which does no harm because a bridge connects to only one Worker.

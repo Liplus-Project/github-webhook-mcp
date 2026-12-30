@@ -1,4 +1,5 @@
-/** Executes the shipped authentication functions in isolation (docs F7.11 / F3.1).
+/** Executes the shipped authentication functions in isolation
+ * (docs/requirements/oauth.md R-15, docs/requirements/polling-flow.md R-6).
  * File reads, refresh transport, clock and OAuth entry are synthetic dependencies;
  * the bridge's top-level stdio startup is deliberately excluded.
  */
