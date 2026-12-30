@@ -290,7 +290,7 @@ export function isSpecialUseAddress(ip: string): boolean {
  * Workers cannot resolve names directly, so the host is resolved through
  * Cloudflare's DoH JSON API and every A / AAAA answer is checked before the
  * document fetch. The fetch itself resolves again (rebinding between the two
- * lookups is a residual risk documented in docs/0-requirements.md F7.14).
+ * lookups is a residual risk documented in docs/requirements/oauth.md, Scope).
  */
 export function dohResolver(fetchImpl: typeof fetch = (...args) => fetch(...args)): HostResolver {
   return async (hostname, signal) => {

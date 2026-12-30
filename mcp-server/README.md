@@ -239,7 +239,7 @@ Existing global token/client files still lack issuer metadata; this does not pro
 
 - Source and architecture: <https://github.com/Liplus-Project/github-webhook-mcp>
 - Self-hosting the Worker: [docs/installation.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md)
-- Requirements spec: [docs/0-requirements.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/0-requirements.md)
+- Requirements, one page per feature: [docs/requirements/](https://github.com/Liplus-Project/github-webhook-mcp/tree/main/docs/requirements)
 - Issue tracker: <https://github.com/Liplus-Project/github-webhook-mcp/issues>
 
 ## License

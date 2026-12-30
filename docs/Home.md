@@ -82,7 +82,6 @@ shared/       — 共有型・ユーティリティ
 ## サポート
 
 - GitHub Issues: https://github.com/Liplus-Project/github-webhook-mcp/issues
-- [[要件仕様|0-requirements.ja]]
 - [[全体の構成|system-architecture.ja]] — 部品と持ち場、機能ごとの要求・構成・理由のページへの対応
 
 ## 関連プロジェクト
@@ -94,5 +93,4 @@ shared/       — 共有型・ユーティリティ
 ## Pages
 
 - Installation: [[EN|installation]] / [[JA|installation.ja]]
-- Requirements: [[EN|0-requirements]] / [[JA|0-requirements.ja]]
-- Overall architecture: [[EN|system-architecture]] / [[JA|system-architecture.ja]]
+- Overall architecture, with the requirements page of each feature: [[EN|system-architecture]] / [[JA|system-architecture.ja]]

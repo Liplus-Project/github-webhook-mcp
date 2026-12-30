@@ -1,4 +1,4 @@
-/** Client identity selection shared by both bridges (#254, docs F7.15). */
+/** Client identity selection shared by both bridges (#254, docs/requirements/oauth.md R-11). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

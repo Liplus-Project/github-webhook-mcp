@@ -192,7 +192,8 @@ Events are stored in a Cloudflare Durable Object (edge storage). The local MCP b
 
 - GitHub Issues: https://github.com/Liplus-Project/github-webhook-mcp/issues
 - [Wiki](https://github.com/Liplus-Project/github-webhook-mcp/wiki) (EN / JA)
-- Requirements: [docs/0-requirements.md](docs/0-requirements.md)
+- Requirements: [docs/requirements/](docs/requirements/), one page per feature
+- Architecture: [docs/system/architecture.md](docs/system/architecture.md), which maps each feature to its pages
 
 ## Related
 

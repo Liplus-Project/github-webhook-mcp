@@ -115,5 +115,6 @@ GitHub との通信は `https://github.com/login/oauth/authorize`（ブラウザ
 
 - `<スキーム>:` で始まる値を URL として扱う。登録で出す値は base64url で `:` を含まないので、二つは混ざらない。
 - 自分の origin の文書は通信せずに作り、外の文書と同じ検証を通す。draft（client-id-metadata-document-02）の §5 が、取得以外の手段での関連付けを認めている。
+- 同意画面には、外の URL 形式の `client_id` の host を出す。同じ draft の §8.5 に沿う。
 - 外の文書は、キャッシュ、頻度の枠、DNS-over-HTTPS（`cloudflare-dns.com`）の A と AAAA、本文の取得の順に進む。外向きの通信は 1 回の解決で 3 回になる。
 - IPv4 は特殊用途の範囲の一覧で、IPv6 は `2000::/3` の中だけを許してさらに特殊用途を除く形で判定する。読めない値は特殊用途として扱う。

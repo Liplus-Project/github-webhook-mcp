@@ -19,7 +19,7 @@
   - URL: https のみ、ポートは 443 だけ、userinfo・fragment・`.` / `..` の区間・空白や制御文字やバックスラッシュを含まず、path を持ち、2048 文字以下。ホストは DNS 名に限り、IP の直書き・単一ラベル・特殊用途の名前（`localhost`、`local`、`internal`、`home.arpa`、`invalid`、`test`、`example`、`onion`、`alt`）は拒否する。
   - 取得の前に DNS-over-HTTPS で A / AAAA を引き、1 件でも特殊用途のアドレス（プライベート・ループバック・予約など）なら取得しない。
   - 取得はリダイレクトを追わず（200 以外はすべて失敗）、DNS の照会から本文の読み取りまで 5 秒で打ち切り、本文は 5120 バイトまで読む。Content-Type は `application/json` か `application/*+json`、本文は UTF-8 の JSON object であること。
-  - 文書: `client_id` が URL と文字列として一致し、`client_name`（空でない文字列）と `redirect_uris`（文字列の配列）を持つ。`client_secret` を持たず、`token_endpoint_auth_method` は省略か `none`、`jwks` は公開鍵だけ。文書の中の URL は取得しない。
+  - 文書: `client_id` が URL と文字列として一致し、`client_name`（空でない文字列）と `redirect_uris`（文字列の配列）を持つ。`client_secret` も `client_secret_expires_at` も持たず、`token_endpoint_auth_method` は省略か `none`、`jwks` は公開鍵だけ。文書の中の URL は取得しない。
   - 検証を通った文書だけを、`Cache-Control` の `max-age` を 60〜3600 秒に収めた期間（指定なしは 300 秒、`no-store` / `no-cache` は 60 秒）キャッシュする。エラーと不正な文書はキャッシュしない。
   - 外向きの取得が起きる解決は、呼び出し元 IP ごとに 1 分 10 回までとし、`/mcp` と `/events` の枠とは別に数える。Worker 自身の文書・キャッシュの命中・形で拒否した値・登録クライアントは数えない。
 - **R-4 ブリッジ用の文書** — `GET /oauth/client-metadata.json` は、`client_id` がその URL 自身で、`client_name`、`redirect_uris: []`、`grant_types`（web-auth poll と `refresh_token`）、`response_types: []`、`token_endpoint_auth_method: "none"` を持つ文書を `Cache-Control: public, max-age=3600` で返す。Worker は自分の origin のこの `client_id` を、ネットワークに出ずに R-3 と同じ検証で解決する。
@@ -38,8 +38,8 @@
   - 合えば GitHub のコードを access token に交換し、利用者と、その利用者が使える GitHub App のインストール先（`GET /user/installations`、最大 100 件）を取り、Worker 独自の token の組を発行して要求を承認済みにする。cookie を消し、タブを閉じてよいと伝える画面を返す。
   - GitHub との交換やプロフィールの取得に失敗したら `502` の画面を返す。
 - **R-8 承認待ちの poll** — `POST /oauth/token` の `grant_type=urn:ietf:params:oauth:grant-type:web_authorization_poll` は `state`、`client_id`、`code_verifier` を受ける。
-  - 欠けていれば `400 invalid_request`。クライアントを R-2 で検査し、要求の `client_id` が違えば `400 expired_token`。
-  - 状態を返す前に `code_verifier` の SHA-256 が challenge と一致することを確かめ、合わなければ `400 invalid_grant`。
+  - `state` か `client_id` が欠けていれば `400 invalid_request`。クライアントを R-2 で検査し、要求の `client_id` が違えば `400 expired_token`。
+  - 状態を返す前に `code_verifier` の SHA-256 が challenge と一致することを確かめ、合わないか欠けていれば `400 invalid_grant`。
   - 期限切れは `400 expired_token`、拒否済みは `400 access_denied`、受付中は `400 authorization_pending`。承認済みなら `200` で `{access_token, token_type: "Bearer", expires_in, refresh_token}` を返し、要求を消す（2 回目の poll は `expired_token`）。
   - それ以外の `grant_type` は `400 unsupported_grant_type`。
 - **R-9 refresh** — `POST /oauth/token` の `grant_type=refresh_token` は `refresh_token` と `client_id` を受け、access token と refresh token を新しい組に替える。前の組は使えなくなる。
@@ -56,7 +56,7 @@
 - **R-12 接続先の検査** — メタデータの `authorization_endpoint`、`web_authorization_endpoint`、`token_endpoint`、`registration_endpoint` と、R-5 の `verification_uri` は、`WEBHOOK_WORKER_URL` と同じ origin の http(s) の URL（userinfo なし）に限る。外れたら、ブラウザ起動・登録・開始・poll・refresh のどれもせずに失敗する。`issuer` は接続先に使わない。
   - poll と refresh はリダイレクトを追わない。`code_verifier` は始めたプロセスの外（プロセス間の通信、token の保存ファイル、ログ）に出さない。
   - `web_authorization_endpoint` を持たない古い Worker には、ブリッジが作った `state` で `authorization_endpoint` を開く従来の形で要求し、stderr に Worker の更新を促す警告を出す。
-- **R-13 ブラウザの起動** — 同意画面の URL を既定のブラウザで開く。shell を通さず、正規化した URL を 1 つの引数として渡す（Windows は `rundll32.exe url.dll,FileProtocolHandler`、macOS は `open`、Linux は `xdg-open`）。http(s) でない・解析できない URL は開かない。開けなくても失敗にはせず、URL を stderr と応答で伝える。
+- **R-13 ブラウザの起動** — 同意画面の URL を既定のブラウザで開く。shell を通さず、正規化した URL を 1 つの引数として渡す（Windows は `rundll32.exe url.dll,FileProtocolHandler`、macOS は `open`、Linux は `xdg-open`）。http(s) でない・userinfo の付いた・解析できない URL は開かない。開けなくても失敗にはせず、URL を stderr と応答で伝える。
 - **R-14 ツール呼び出し中のサインイン** — 使える token が無いままツールが呼ばれたら、サインインを裏で続けたまま、すぐに `isError: true` の応答を返す。応答には同意画面の URL、URL とは別の行に `user_code` と「このクライアントが開いたページにだけ入力し、他人に渡さない」旨の注意、残りの有効時間（分）、サインイン後に同じ呼び出しをやり直す案内を入れる。`user_code` は stderr にも出す。
   - 承認が済めば次の呼び出しは通常どおり処理し、済んでいなければ同じ応答を返す。開始の準備（発見・登録・開始）は最大 15 秒待ち、承認の窓は 600 秒とする。
 - **R-15 token の保持と更新** — token は `~/.github-webhook-mcp/oauth-tokens.json`（所有者だけが読める権限）に、現行の形であることを示す印と一緒に保存し、印の無い古い形のファイルは使わない。
