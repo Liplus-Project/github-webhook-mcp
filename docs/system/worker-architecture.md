@@ -23,7 +23,7 @@ From the outside in, a request is stopped by source IP, per-IP rate, signature, 
 
 - GitHub's source ranges are looked up in isolate memory, then the Cache API, then `api.github.com/meta`; when none is available, the list in the code is used.
 - Rate counts are held in the memory of the Worker isolate together with the end of their window. `/webhooks/github`, `/mcp` with `/events`, and outbound CIMD fetches are counted in separate buckets.
-- A Cloudflare WAF rule further outside is recommended: it stops requests before they reach the Worker and reduces CPU billing. The steps are in the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md).
+- A Cloudflare WAF rule further outside is recommended: it stops requests before they reach the Worker and reduces CPU billing. The steps are in the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md).
 
 ## `TenantRegistry`
 

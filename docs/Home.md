@@ -24,7 +24,7 @@ GitHub --POST--> Cloudflare Worker --> Durable Object (SQLite)
 
 ### 1. 自分の GitHub App と Worker の用意
 
-github-webhook-mcp はセルフホストで使います。運営者の GitHub App は非公開で、運営者の Worker も外部には開いていません。[[セルフホスティングガイド|installation.ja#セルフホスティングガイド]] に従って、自分の GitHub App と Worker を作成してください。
+github-webhook-mcp はセルフホストで使います。運営者の GitHub App は非公開で、運営者の Worker も外部には開いていません。[[セルフホスティングガイド|guides-installation.ja#セルフホスティングガイド]] に従って、自分の GitHub App と Worker を作成してください。
 
 > **注意:** インストール後に自分の GitHub App にパーミッションを追加した場合、GitHub 通知またはアプリのインストール設定で承認する必要があります。パーミッションが承認されるまで Webhook は配信されません。
 
@@ -32,11 +32,11 @@ github-webhook-mcp はセルフホストで使います。運営者の GitHub Ap
 
 ### 2. MCP クライアントの設定
 
-[[インストールガイド|installation.ja]] に進んで、AI アシスタントを自分の Worker に接続してください。組み込みの既定値は運営者のインスタンスなので、`WEBHOOK_WORKER_URL` に自分の Worker の URL を設定してください。
+[[インストールガイド|guides-installation.ja]] に進んで、AI アシスタントを自分の Worker に接続してください。組み込みの既定値は運営者のインスタンスなので、`WEBHOOK_WORKER_URL` に自分の Worker の URL を設定してください。
 
 ## インストール
 
-[[インストールガイド|installation.ja]] で完全なセットアップガイドを参照:
+[[インストールガイド|guides-installation.ja]] で完全なセットアップガイドを参照:
 
 - **クイックスタート** — セットアップの順序
 - **MCP クライアント設定** — Claude Desktop、Claude Code CLI、Codex 向け
@@ -92,5 +92,5 @@ shared/       — 共有型・ユーティリティ
 
 ## Pages
 
-- Installation: [[EN|installation]] / [[JA|installation.ja]]
+- Installation: [[EN|guides-installation]] / [[JA|guides-installation.ja]]
 - Overall architecture, with the requirements page of each feature: [[EN|system-architecture]] / [[JA|system-architecture.ja]]
