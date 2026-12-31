@@ -1,6 +1,6 @@
 # Overall architecture
 
-What `github-webhook-mcp` holds and which part does which job. What each feature must satisfy is owned by the pages under `docs/requirements/`; why the current shape was chosen is in `docs/records/`. Setup steps are in the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md).
+What `github-webhook-mcp` holds and which part does which job. What each feature must satisfy is owned by the pages under `docs/requirements/`; why the current shape was chosen is in `docs/records/`. Setup steps are in the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md).
 
 ## What it is for
 
@@ -78,7 +78,7 @@ Details are split into [Worker architecture](https://github.com/Liplus-Project/g
 
 - The operator's Worker runs on the custom domain `github-webhook.smgjp.com`. It is not open to external users.
 - Cloudflare Access is not used. The Worker authenticates by itself, with the webhook secret and OAuth.
-- Which events are subscribed is set on the GitHub App; this repository holds no such setting. The Worker does not filter by type on receipt. How to choose when running your own is in the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md).
+- Which events are subscribed is set on the GitHub App; this repository holds no such setting. The Worker does not filter by type on receipt. How to choose when running your own is in the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md).
 
 Event types the operator's GitHub App subscribes to, and whether their arrival was confirmed:
 
@@ -97,7 +97,7 @@ It uses Cloudflare Workers, Durable Objects (SQLite) and KV, and the webhooks of
 | One Durable Object holds 1 GB on Workers Free and 10 GB on Paid; Free also has 5 GB for the whole account (checked 2026-12-30 in [Cloudflare's documentation](https://developers.cloudflare.com/durable-objects/platform/limits/)) | Old events are deleted by retention days. There is no volume cap, so an account with heavy traffic where nobody processes anything can get there first ([Event storage](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/event-store.md) Scope) |
 | On Free, Durable Objects may read 5 million rows and write 100,000 rows a day. Past that they cannot start until 00:00 UTC, and receiving fails too (checked the same day in the [pricing page](https://developers.cloudflare.com/durable-objects/platform/pricing/)) | Pending reads and deletions are narrowed by an index (same page, R-7) |
 | Hibernation or eviction of a Durable Object loses its memory and its SSE connections | Events are in SQLite. WebSockets are accepted through the API that survives hibernation |
-| Counts in Worker memory are per isolate and do not agree globally | The per-IP rate limits serve as a light defense, and the quota that must count exactly lives in `TenantRegistry`. A WAF in front is also recommended ([Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md)) |
+| Counts in Worker memory are per isolate and do not agree globally | The per-IP rate limits serve as a light defense, and the quota that must count exactly lives in `TenantRegistry`. A WAF in front is also recommended ([Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md)) |
 
 ## Dependencies
 
@@ -117,7 +117,7 @@ It uses Cloudflare Workers, Durable Objects (SQLite) and KV, and the webhooks of
 ## Docs and the wiki mirror
 
 - `*.md` directly under `docs/` is copied to the GitHub Wiki under the same name. The wiki mirrors `docs/` and is not the source of truth.
-- Nested docs (`docs/requirements/`, `docs/system/`, `docs/records/`) are copied under the names written in `docs/wiki/pages.tsv` (`<folder>-<file name>`).
+- Nested docs (`docs/guides/`, `docs/requirements/`, `docs/system/`, `docs/records/`) are copied under the names written in `docs/wiki/pages.tsv` (`<folder>-<file name>`).
 - The upper part of the wiki sidebar is copied from `docs/wiki/_Sidebar-head.md`. Every nested page is listed there.
 - Links from and to nested docs are written as absolute URLs, `https://github.com/Liplus-Project/github-webhook-mcp/blob/main/...`, so that they also work from the wiki.
 - Adding, renaming or deleting a nested doc updates `pages.tsv` and `_Sidebar-head.md` in the same PR.

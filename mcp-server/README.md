@@ -26,7 +26,7 @@ The proxy's two protocol faces are independent: it still speaks the 2025-era MCP
 ## Requirements
 
 - Node.js >= 20
-- Your own github-webhook-mcp Worker, deployed by following the [Self-Hosting Guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md#self-hosting-guide)
+- Your own github-webhook-mcp Worker, deployed by following the [Self-Hosting Guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md#self-hosting-guide)
 - A web browser (used once to sign in on GitHub via the authorize URL the proxy prints — can be on a different machine from where the MCP client runs)
 - Your own GitHub App (see the same guide) installed on the accounts/organizations whose events you want to receive (the Worker resolves your accessible installations automatically after OAuth)
 
@@ -63,7 +63,7 @@ Enter the code on the consent page that opens (only on a page your own client ju
 
 > **Migrating from v0.10.x / v0.11.0.** v0.10.x used a browser-based localhost callback flow; v0.11.0 used a GitHub device code flow. On first run with v0.11.1+, the proxy treats any tokens file whose flow marker does not match the new web flow as inactive and transparently starts the new authorization. One-time re-authentication is required; the legacy file is left in place but ignored.
 
-> **Configure the Callback URL on your GitHub App.** Register `https://<your-worker>/oauth/callback` as the **Callback URL**. Without it, the Worker's `/oauth/callback` step fails with "Authorization failed" because GitHub will reject the redirect. **Device Flow** is not used and can stay off. See the [self-hosting guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md) for step-by-step instructions.
+> **Configure the Callback URL on your GitHub App.** Register `https://<your-worker>/oauth/callback` as the **Callback URL**. Without it, the Worker's `/oauth/callback` step fails with "Authorization failed" because GitHub will reject the redirect. **Device Flow** is not used and can stay off. See the [self-hosting guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md) for step-by-step instructions.
 
 ## Updating
 
@@ -146,7 +146,7 @@ OAuth client registration and tokens are stored in:
 
 Delete these files to force a fresh authorization flow.
 
-> **Note on the default Worker URL.** `https://github-webhook.smgjp.com` is the operator's instance and is not open to external users. Deploy your own Worker by following the [Self-Hosting Guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md#self-hosting-guide) and set `WEBHOOK_WORKER_URL` to its URL.
+> **Note on the default Worker URL.** `https://github-webhook.smgjp.com` is the operator's instance and is not open to external users. Deploy your own Worker by following the [Self-Hosting Guide](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md#self-hosting-guide) and set `WEBHOOK_WORKER_URL` to its URL.
 
 ### Passive observer connections
 
@@ -238,7 +238,7 @@ Existing global token/client files still lack issuer metadata; this does not pro
 ## Links
 
 - Source and architecture: <https://github.com/Liplus-Project/github-webhook-mcp>
-- Self-hosting the Worker: [docs/installation.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.md)
+- Self-hosting the Worker: [docs/guides/installation.md](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.md)
 - Requirements, one page per feature: [docs/requirements/](https://github.com/Liplus-Project/github-webhook-mcp/tree/main/docs/requirements)
 - Issue tracker: <https://github.com/Liplus-Project/github-webhook-mcp/issues>
 

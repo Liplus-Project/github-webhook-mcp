@@ -1,6 +1,6 @@
 # 全体の構成
 
-`github-webhook-mcp` が何を持ち、どの部品がどの仕事をするかをまとめる。各機能が何を満たすかは `docs/requirements/` の各ページが正であり、今の形を選んだ理由は `docs/records/` にある。導入の手順は [インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.ja.md) が持つ。
+`github-webhook-mcp` が何を持ち、どの部品がどの仕事をするかをまとめる。各機能が何を満たすかは `docs/requirements/` の各ページが正であり、今の形を選んだ理由は `docs/records/` にある。導入の手順は [インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.ja.md) が持つ。
 
 ## 何のための物か
 
@@ -78,7 +78,7 @@ MCP ホスト ── stdio ── ローカルブリッジ（mcp-server/）
 
 - 運営者の Worker は、カスタムドメイン `github-webhook.smgjp.com` で動く。外部の利用者には開いていない。
 - Cloudflare Access は使わない。認証は Worker 自身が、Webhook の Secret と OAuth で行う。
-- 購読するイベントは GitHub App の設定で決まり、このリポジトリには設定が無い。Worker は種類で受信を絞らない。自分で立てる時の選び方は [インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.ja.md) にある。
+- 購読するイベントは GitHub App の設定で決まり、このリポジトリには設定が無い。Worker は種類で受信を絞らない。自分で立てる時の選び方は [インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.ja.md) にある。
 
 運営者の GitHub App が購読する種類と、届いたことを確かめたかどうか：
 
@@ -97,7 +97,7 @@ MCP ホスト ── stdio ── ローカルブリッジ（mcp-server/）
 | Durable Object 1 つの容量は、Workers Free で 1 GB、Paid で 10 GB。Free はアカウント全体で 5 GB（2026-12-30 に [Cloudflare の文書](https://developers.cloudflare.com/durable-objects/platform/limits/) で確認） | 保持日数で古い物を消す。量の上限は持たないので、受信が多く誰も処理しないアカウントは先に届きうる（[イベントの保存](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/requirements/event-store.ja.md) 適用範囲） |
 | Free の Durable Objects は、1 日に読む行が 500 万、書く行が 10 万まで。超えると 00:00 UTC まで起動できず、受信も失敗する（同じ日に [料金の文書](https://developers.cloudflare.com/durable-objects/platform/pricing/) で確認） | 未処理の読み取りと削除を索引で絞る（同 R-7） |
 | Durable Object の休止や退避で、メモリの内容と SSE の接続は失われる | イベントは SQLite に置く。WebSocket は休止に耐える API で受ける |
-| Worker のメモリ上の数は isolate ごとで、全体ではそろわない | IP ごとの頻度制限は軽い守りとして使い、正確に数えるクォータは `TenantRegistry` に置く。外側の WAF も勧める（[インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.ja.md)） |
+| Worker のメモリ上の数は isolate ごとで、全体ではそろわない | IP ごとの頻度制限は軽い守りとして使い、正確に数えるクォータは `TenantRegistry` に置く。外側の WAF も勧める（[インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.ja.md)） |
 
 ## 依存
 
@@ -117,7 +117,7 @@ MCP ホスト ── stdio ── ローカルブリッジ（mcp-server/）
 ## 文書と Wiki の鏡
 
 - `docs/` 直下の `*.md` は、GitHub Wiki へ同じ名前で写される。Wiki は `docs/` の鏡で、正本ではない。
-- 入れ子の文書（`docs/requirements/`、`docs/system/`、`docs/records/`）は、`docs/wiki/pages.tsv` に書いた名前（`<フォルダー名>-<ファイル名>`）で写される。
+- 入れ子の文書（`docs/guides/`、`docs/requirements/`、`docs/system/`、`docs/records/`）は、`docs/wiki/pages.tsv` に書いた名前（`<フォルダー名>-<ファイル名>`）で写される。
 - Wiki のサイドバーの上側は `docs/wiki/_Sidebar-head.md` から写す。入れ子のページはすべてここに載せる。
 - 入れ子の文書から出るリンクと、入れ子の文書へ向かうリンクは、Wiki からも辿れるよう `https://github.com/Liplus-Project/github-webhook-mcp/blob/main/...` の絶対 URL で書く。
 - 入れ子の文書を足す・名前を変える・消すときは、同じ PR で `pages.tsv` と `_Sidebar-head.md` を合わせる。

@@ -1,8 +1,9 @@
 **github-webhook-mcp**
 
 - [[Home]]
-- Installation: [[EN|installation]] / [[JA|installation.ja]]
+- Installation: [[EN|guides-installation]] / [[JA|guides-installation.ja]]
 - Former requirements page (where each section moved): [[EN|0-requirements]] / [[JA|0-requirements.ja]]
+- Former installation page (now a pointer): [[EN|installation]] / [[JA|installation.ja]]
 
 **Requirements pages**
 

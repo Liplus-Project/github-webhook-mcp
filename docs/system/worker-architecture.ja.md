@@ -23,7 +23,7 @@ Cloudflare Worker の経路、保存、配信、MCP、OAuth の部品と、部�
 
 - GitHub の送信元範囲は、isolate のメモリ、Cache API、`api.github.com/meta` の順に探し、どれも使えなければコードの中の一覧を使う。
 - 頻度の数は Worker の isolate のメモリに、窓の終わりの時刻と一緒に持つ。`/webhooks/github`、`/mcp` と `/events`、CIMD の外向きの取得は、別々の枠で数える。
-- さらに外側に、Cloudflare の WAF のルールを置くことを勧める。Worker に届く前に止まり、CPU の課金が減る。手順は [インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/installation.ja.md) にある。
+- さらに外側に、Cloudflare の WAF のルールを置くことを勧める。Worker に届く前に止まり、CPU の課金が減る。手順は [インストールガイド](https://github.com/Liplus-Project/github-webhook-mcp/blob/main/docs/guides/installation.ja.md) にある。
 
 ## `TenantRegistry`
 

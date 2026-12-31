@@ -42,7 +42,7 @@ The Worker and the bridge ship together, so a bridge from v0.12.0 or later needs
 
 ### 1. Set up your own GitHub App and Worker
 
-github-webhook-mcp is self-hosted: the operator's GitHub App is private and the operator's Worker is not open to external users. Create your own GitHub App and Worker by following the [Self-Hosting Guide](docs/installation.md#self-hosting-guide).
+github-webhook-mcp is self-hosted: the operator's GitHub App is private and the operator's Worker is not open to external users. Create your own GitHub App and Worker by following the [Self-Hosting Guide](docs/guides/installation.md#self-hosting-guide).
 
 > **Note:** When you add permissions to your GitHub App after installing it, you must approve them in your GitHub notification or the app's installation settings. Webhooks will not be delivered until permissions are accepted.
 
@@ -50,11 +50,11 @@ github-webhook-mcp is self-hosted: the operator's GitHub App is private and the 
 
 ### 2. Set up the MCP client
 
-Continue to the [Installation guide](https://github.com/Liplus-Project/github-webhook-mcp/wiki/Installation) to connect your AI assistant to your Worker. Set `WEBHOOK_WORKER_URL` to your Worker URL: the built-in default is the operator's instance.
+Continue to the [Installation guide](docs/guides/installation.md) to connect your AI assistant to your Worker. Set `WEBHOOK_WORKER_URL` to your Worker URL: the built-in default is the operator's instance.
 
 ## Installation
 
-See the [Installation wiki page](https://github.com/Liplus-Project/github-webhook-mcp/wiki/Installation) for the full setup guide, including:
+See the [Installation guide](docs/guides/installation.md) for the full setup guide, including:
 
 - **Quick Start** with the setup order
 - **MCP Client Setup** for Claude Desktop, Claude Code CLI, and Codex
